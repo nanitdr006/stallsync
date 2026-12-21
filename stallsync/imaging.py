@@ -10,6 +10,8 @@ from pathlib import Path
 
 from PIL import Image, ImageColor, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
+from .layout import compute_layout
+
 log = logging.getLogger("stallsync.imaging")
 
 try:  # HEIC from some Android phones
@@ -236,7 +238,10 @@ def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Pa
     canvas = Image.new("RGB", (pw, ph), ImageColor.getrgb(product.get("fit_background") or "#ffffff"))
     area = product.get("photo_area") or [0, 0, 1, 1]
     ax, ay, aw, ah = area
-    box = (int(round(ax * pw)), int(round(ay * ph)), int(round((ax + aw) * pw)), int(round((ay + ah) * ph)))
+    box = [int(round(ax * pw)), int(round(ay * ph)), int(round((ax + aw) * pw)), int(round((ay + ah) * ph))]
+    b = inches_to_px(product.get("border_in", 0) or 0, int(product["dpi"]))
+    if b and box[2] - box[0] > 2 * b and box[3] - box[1] > 2 * b:  # white border around the photo
+        box = [box[0] + b, box[1] + b, box[2] - b, box[3] - b]
     size = (max(1, box[2] - box[0]), max(1, box[3] - box[1]))
 
     photo = fit_photo(im, size, product.get("crop", "center"), manual_crop, product.get("fit_background"))
@@ -280,26 +285,18 @@ def make_preview(src: Path, dest: Path, max_side: int = 1400) -> None:
 # sheet layout
 # ---------------------------------------------------------------------------
 def sheet_slots(product: dict) -> int:
-    cols, rows = product["sheet"]["layout"]
-    return int(cols) * int(rows)
+    return compute_layout(product)["count"]
 
 
-def compose_sheet(pieces: list[Path | None], product: dict) -> Image.Image:
-    """Arrange finished pieces on one sheet. `None` leaves a slot empty."""
+def compose_sheet(pieces: list[Path | None], product: dict, label: str = "") -> Image.Image:
+    """Arrange finished pieces on one sheet (white background). `None` leaves a slot empty."""
     dpi = int(product["dpi"])
-    sw, sh = (inches_to_px(v, dpi) for v in product["sheet"]["size_in"])
-    cols, rows = (int(v) for v in product["sheet"]["layout"])
-    gap = inches_to_px(product["sheet"].get("gap_in", 0), dpi)
-    cw, ch = (inches_to_px(v, dpi) for v in product["size_in"])
+    lay = compute_layout(product)
+    px = lambda v: inches_to_px(v, dpi)  # noqa: E731
+    sw, sh = px(lay["sheet_in"][0]), px(lay["sheet_in"][1])
+    cw, ch = px(lay["piece_in"][0]), px(lay["piece_in"][1])
     sheet = Image.new("RGB", (sw, sh), (255, 255, 255))
-    total_w = cols * cw + (cols - 1) * gap
-    total_h = rows * ch + (rows - 1) * gap
-    ox = (sw - total_w) // 2
-    oy = (sh - total_h) // 2
-    cells = []
-    for r in range(rows):
-        for c in range(cols):
-            cells.append((ox + c * (cw + gap), oy + r * (ch + gap)))
+    cells = [(px(x), px(y)) for x, y in lay["cells"]]
     for (x, y), piece in zip(cells, pieces):
         if piece is None:
             continue
@@ -310,18 +307,36 @@ def compose_sheet(pieces: list[Path | None], product: dict) -> Image.Image:
         if im.size != (cw, ch):
             im = ImageOps.fit(im, (cw, ch), Image.LANCZOS)
         sheet.paste(im.convert("RGB"), (x, y))
+    if not cells:
+        return sheet
+    d = ImageDraw.Draw(sheet)
+    left = min(x for x, _ in cells)
+    top = min(y for _, y in cells)
+    right = max(x for x, _ in cells) + cw
+    bottom = max(y for _, y in cells) + ch
     if product["sheet"].get("cut_marks"):
-        d = ImageDraw.Draw(sheet)
-        grey = (170, 170, 170)
-        mark = max(12, dpi // 12)
+        grey = (150, 150, 150)
+        tick = max(12, dpi // 10)
         xs = sorted({x for x, _ in cells} | {x + cw for x, _ in cells})
         ys = sorted({y for _, y in cells} | {y + ch for _, y in cells})
-        for x in xs:  # short marks at the top and bottom edges, outside the photos when possible
-            d.line([(x, 0), (x, max(mark, oy - 2))], fill=grey, width=2)
-            d.line([(x, sh - max(mark, oy - 2)), (x, sh)], fill=grey, width=2)
+        # marks sit in the margin around the block of pieces (or on the edge when there is none)
+        t_top, t_bot = (max(2, top - tick), top - 2) if top >= 6 else (0, tick)
+        b_top, b_bot = (bottom + 2, min(sh - 2, bottom + tick)) if sh - bottom >= 6 else (sh - tick, sh)
+        l_l, l_r = (max(2, left - tick), left - 2) if left >= 6 else (0, tick)
+        r_l, r_r = (right + 2, min(sw - 2, right + tick)) if sw - right >= 6 else (sw - tick, sw)
+        for x in xs:
+            d.line([(x, t_top), (x, t_bot)], fill=grey, width=2)
+            d.line([(x, b_top), (x, b_bot)], fill=grey, width=2)
         for y in ys:
-            d.line([(0, y), (max(mark, ox - 2), y)], fill=grey, width=2)
-            d.line([(sw - max(mark, ox - 2), y), (sw, y)], fill=grey, width=2)
+            d.line([(l_l, y), (l_r, y)], fill=grey, width=2)
+            d.line([(r_l, y), (r_r, y)], fill=grey, width=2)
+    if label and product["sheet"].get("label") and sh - bottom >= px(0.12):
+        size = max(10, int(dpi * 0.075))
+        font = get_font(size)
+        y = bottom + (sh - bottom - size) // 2 + (px(0.04) if product["sheet"].get("cut_marks") else 0)
+        y = min(y, sh - size - 4)
+        d.text((left + px(0.25) if product["sheet"].get("cut_marks") else left, y), label,
+               font=font, fill=(140, 140, 140))
     return sheet
 
 

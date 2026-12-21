@@ -13,11 +13,12 @@ from test_stallsync import hub  # noqa: F401
 
 
 def make_hub(tmp_path, **print_cfg):
-    cfg_data = yaml.safe_load((ROOT / "config.yaml").read_text())
+    cfg_data = yaml.safe_load((ROOT / "config.example.yaml").read_text())
     cfg_data["event"]["folder"] = "events/test"
     cfg_data["sources"]["hot_folders"] = ["hot"]
     cfg_data["sources"]["ftp"]["enabled"] = False
     cfg_data["print"].update({"backend": "folder", "batch_wait_sec": 0.5, **print_cfg})
+    cfg_data["active_product"] = "magnet_2x3_4x6"
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg_data))
     h = Hub(Config(tmp_path / "config.yaml"))
     h.start_background()
@@ -34,7 +35,7 @@ def test_two_printers_share_work_and_cover_a_failure(tmp_path, monkeypatch):
     h.cfg.update({"active_product": "photo_4x6"})  # 1 piece per sheet = 1 job per photo
     used, lock = [], threading.Lock()
 
-    def slow_print(path, printer, title, scale):
+    def slow_print(path, printer, title, scale, **kw):
         with lock:
             used.append(printer)
         time.sleep(0.4)
@@ -47,7 +48,7 @@ def test_two_printers_share_work_and_cover_a_failure(tmp_path, monkeypatch):
         assert {"Left", "Right"} <= set(used), used  # both printers were busy
 
         # now "Left" breaks: its sheet must come out of "Right"
-        def left_broken(path, printer, title, scale):
+        def left_broken(path, printer, title, scale, **kw):
             if printer == "Left":
                 raise RuntimeError("Ribbon out")
             used.append(printer)
@@ -66,7 +67,7 @@ def test_two_printers_share_work_and_cover_a_failure(tmp_path, monkeypatch):
 
 def test_product_per_photo_and_report(tmp_path):
     h = make_hub(tmp_path, mode="approve")
-    h.cfg.update({"products": {"magnet_2x3": {"price": 150}, "photo_4x6": {"price": 100}}})
+    h.cfg.update({"products": {"magnet_2x3_4x6": {"price": 150}, "photo_4x6": {"price": 100}}})
     try:
         with TestClient(create_app(h)) as c:
             ids = []
@@ -86,7 +87,7 @@ def test_product_per_photo_and_report(tmp_path):
             c.post(f"/api/photos/{ids[1]}/print", json={"copies": 1})
             wait_for(lambda: len(h.db.jobs(status="done")) == 2)
             products = sorted(j["product"] for j in h.db.jobs(status="done"))
-            assert products == ["magnet_2x3", "photo_4x6"]
+            assert products == ["magnet_2x3_4x6", "photo_4x6"]
             rep = c.get("/api/report").json()
             assert rep["pieces"] == 5 and rep["amount"] == 4 * 150 + 100
             assert rep["sources"][0]["source"] == "phone:Asha"

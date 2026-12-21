@@ -49,13 +49,14 @@ def wait_for(fn, timeout=15.0):
 
 @pytest.fixture
 def hub(tmp_path):
-    cfg_data = yaml.safe_load((ROOT / "config.yaml").read_text())
+    cfg_data = yaml.safe_load((ROOT / "config.example.yaml").read_text())
     cfg_data["event"]["folder"] = "event"
     cfg_data["sources"]["hot_folders"] = ["hot"]
     cfg_data["sources"]["ftp"]["port"] = free_port()
     cfg_data["sources"]["ftp"]["passive_ports"] = [free_port(), free_port()]
     cfg_data["sources"]["ftp"]["passive_ports"].sort()
     cfg_data["print"]["backend"] = "folder"
+    cfg_data["active_product"] = "magnet_2x3_4x6"
     cfg_data["print"]["batch_wait_sec"] = 1
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg_data))
     shutil.copytree(ROOT / "templates", tmp_path / "templates", dirs_exist_ok=True)
@@ -83,7 +84,7 @@ def test_crop_box_keeps_ratio():
 def test_process_and_sheet(tmp_path, hub):
     src = tmp_path / "a.jpg"
     src.write_bytes(jpeg_bytes(orientation=6))  # rotated 90 degrees in EXIF
-    product = hub.cfg.product("magnet_2x3")
+    product = hub.cfg.product("magnet_2x3_4x6")
     out = imaging.process_photo(src, product, {"preset": "vivid"}, {"name": "Test"}, hub.cfg.path.parent)
     assert out.size == (600, 900)
     piece = tmp_path / "p.jpg"
@@ -149,9 +150,10 @@ def test_phone_upload_approve_mode_and_api(hub):
         assert st["devices"][0]["source"] == "phone:Ravi"
         assert c.get("/qr/upload.png").status_code == 200
         # settings validation
-        bad = c.post("/api/settings", json={"products": {"magnet_2x3": {"sheet": {"layout": [5, 5]}}}})
+        before = hub.cfg.product("magnet_2x3_4x6")["sheet"]["layout"]
+        bad = c.post("/api/settings", json={"products": {"magnet_2x3_4x6": {"sheet": {"layout": [5, 5]}}}})
         assert bad.status_code == 400
-        assert hub.cfg.product("magnet_2x3")["sheet"]["layout"] == [2, 2]
+        assert hub.cfg.product("magnet_2x3_4x6")["sheet"]["layout"] == before
 
 
 def test_printer_error_requeues_and_resume(hub, monkeypatch):

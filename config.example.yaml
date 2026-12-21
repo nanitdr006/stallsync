@@ -1,11 +1,14 @@
-# StallSync settings - fully commented reference.
-# config.yaml is the live file. The dashboard Settings page rewrites config.yaml
-# (comments are dropped there), so keep this file as your guide.
-# Paths are relative to the folder of config.yaml.
+# StallSync settings - fully commented reference (version 3).
+# The live file is config.yaml in your StallSync data folder (C:\StallSync for the installed app).
+# It is created automatically on first start, and the dashboard edits it for you:
+# you normally never need to open it. Older config.yaml files are upgraded automatically
+# (a copy of the old one is kept as config.yaml.bak).
+
+config_version: 3
 
 event:
-  name: "My Event"                 # shown on magnets when text is on
-  folder: "events/my_event"        # every event gets its own folder. Use Events on the dashboard to start a new one.
+  name: "My Event"                 # can be printed on pieces / sheet labels
+  folder: "events/my_event"        # managed by the Events page on the dashboard
   date_text: ""                    # empty = today's date
 
 network:                           # optional: shows a "join Wi-Fi" QR code on the dashboard
@@ -18,80 +21,82 @@ server:
   dashboard_pin: ""                # e.g. "2468": the dashboard asks for it. Phones never need it.
 
 report:
-  currency: "₹"                    # shown in the Sales box and the CSV report
+  currency: "₹"                    # Sales page and CSV report
+
+update:
+  repo: "nanitdr006/stallsync"     # where new versions are published (GitHub Releases)
+  auto_check: true                 # look for a new version at start (only when internet is available)
+
+ui:
+  theme: light                     # light | dark
+  sound: true                      # beep for new photos (Approve mode) and printer problems
 
 sources:
-  # USB tethering: set Canon EOS Utility / digiCamControl to save into this folder.
-  # Syncthing from phones can also sync into a sub folder here (one sub folder per phone).
-  hot_folders:
+  hot_folders:                     # USB tethering (Canon EOS Utility) and Syncthing save here
     - "hotfolder"
   recursive: true
   ftp:                             # Canon camera Wi-Fi "FTP transfer"
     enabled: true
     port: 2121
     passive_ports: [60000, 60050]
-    users:                         # one login per camera, the name shows on the dashboard
+    users:                         # one login per camera, editable on the Devices page
       cam1: "1234"
-      cam2: "5678"
   upload:                          # phone upload page: http://<laptop-ip>:8080/up
     enabled: true
     max_side: 2400                 # phones shrink photos to this before sending (faster)
     jpeg_quality: 90
   extensions: [".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"]
 
-active_product: magnet_2x3
+active_product: magnet_2_5x3_5_a4  # what new photos are made as
 
+# A "product" is one piece size (a magnet or a photo) and the sheet it is printed on.
+# Add, copy and edit products on the dashboard: Products & sheets.
 products:
-  magnet_2x3:
-    label: "Magnet 2x3 in (4 per 4x6 sheet)"
-    price: 0                       # price per piece, for the Sales report
-    size_in: [2, 3]                # width x height of one magnet, in inches
+  magnet_2x2_a4:
+    label: "Magnet 2x2 in on A4"
+    price: 0                       # price per piece, for the Sales page
+    size_in: [2, 2]                # width x height of ONE piece, in inches
     dpi: 300
-    crop: face_center              # face_center | center | fit (no crop, adds border)
+    crop: face_center              # face_center | center | fit (whole photo, white bars)
     match_orientation: false       # true = landscape photos become landscape pieces
     fit_background: "#ffffff"
-    template: "templates/sample_frame_2x3.png"   # PNG frame with a transparent photo window, "" = none
-    template_landscape: ""         # frame for landscape pieces (only used with match_orientation)
-    photo_area: [0.06, 0.05, 0.88, 0.78]         # where the photo goes: x, y, width, height (0..1)
-    text:
-      enabled: true
-      content: "{event}"           # you can use {event} and {date}
-      area: [0.0, 0.84, 1.0, 0.14] # x, y, width, height (0..1) of the text box
-      size_pt: 9
-      color: "#ffffff"
-    sheet:
-      size_in: [4, 6]              # paper loaded in the printer
-      layout: [2, 2]               # columns x rows
-      gap_in: 0.0
-      cut_marks: true
-
-  magnet_2_5x3_5:
-    label: "Magnet 2.5x3.5 in (2 per 6x4 sheet)"
-    price: 0
-    size_in: [2.5, 3.5]
-    dpi: 300
-    crop: face_center
-    match_orientation: false
-    fit_background: "#ffffff"
-    template: ""
+    border_in: 0.0                 # white border inside each piece, e.g. 0.04 (1 mm)
+    template: ""                   # optional PNG frame with a transparent window ("" = plain photo)
     template_landscape: ""
-    photo_area: [0, 0, 1, 1]
+    photo_area: [0, 0, 1, 1]       # where the photo goes inside a frame: x, y, width, height (0..1)
     text: {enabled: false, content: "{event} | {date}", area: [0, 0.9, 1, 0.1], size_pt: 9, color: "#ffffff"}
-    sheet: {size_in: [6, 4], layout: [2, 1], gap_in: 0.3, cut_marks: true}
+    sheet:
+      preset: "A4"                 # A3, A3+ (13x19), A4, A5, A6, Letter, Legal, Tabloid (11x17),
+                                   # 4x6, 5x7, 6x8, 8x10, 8x12 or Custom (then set size_in)
+      size_in: [8.27, 11.69]
+      orientation: auto            # auto | portrait | landscape
+      margin_in: 0.2               # blank edge of the sheet (A4 printers cannot print the last ~5 mm)
+      gap_in: 0.1                  # space between pieces, for cutting
+      layout: auto                 # auto = as many as fit, or [columns, rows]
+      rotate: true                 # turn pieces 90 degrees when more fit that way
+      cut_marks: true
+      label: true                  # small "event · sheet 12 · #34 #35" line in the bottom margin
+
+  magnet_2_5x3_5_a4:
+    label: "Magnet 2.5x3.5 in on A4"
+    size_in: [2.5, 3.5]
+    sheet: {preset: "A4"}          # everything not written here uses the values shown above
+
+  magnet_2x3_a4:
+    label: "Magnet 2x3 in on A4"
+    size_in: [2, 3]
+    sheet: {preset: "A4"}
+
+  magnet_2x3_4x6:
+    label: "Magnet 2x3 in on 4x6 (photo printer)"
+    size_in: [2, 3]
+    sheet: {preset: "4x6", orientation: portrait, margin_in: 0.0, gap_in: 0.0, label: false}
 
   photo_4x6:
-    label: "Photo 4x6 in (1 per sheet)"
-    price: 0
+    label: "Photo 4x6 in"
     size_in: [4, 6]
-    dpi: 300
-    crop: face_center
     match_orientation: true
-    fit_background: "#ffffff"
-    template: ""
-    template_landscape: ""
-    photo_area: [0, 0, 1, 1]
-    text: {enabled: false, content: "{event} | {date}", area: [0, 0.92, 1, 0.08], size_pt: 12, color: "#ffffff"}
-    sheet: {size_in: [4, 6], layout: [1, 1], gap_in: 0.0, cut_marks: false}
+    sheet: {preset: "4x6", margin_in: 0.0, gap_in: 0.0, cut_marks: false, label: false}
 
 adjust:
   preset: none                     # none | indoor | outdoor | warm | vivid | bw
@@ -103,12 +108,12 @@ adjust:
 print:
   mode: auto                       # auto = print when ready, approve = operator presses Print
   backend: auto                    # auto | windows | cups | folder (folder = save sheets, do not print)
-  printers: [""]                   # one or more printers, e.g. ["DNP DS620 #1", "DNP DS620 #2"]
-                                   # "" = Windows default printer. Sheets go to whichever printer is free.
+  printers: [""]                   # one or more printers; "" = Windows default printer
   check_status: true               # ask Windows if the printer is ready before each sheet
-  copies: 1                        # magnets per photo in auto mode
+  paper: auto                      # auto = tell the printer the sheet size (A4, A3...), driver = use its setting
+  copies: 1                        # pieces per photo in auto mode
   batch_wait_sec: 15               # wait to fill the sheet, then print whatever is there
-  scale: fill                      # fill = edge to edge, fit = inside the printable area
+  scale: fill                      # fill = actual size (recommended), fit = shrink into the printable area
 
 processing:
   workers: 3

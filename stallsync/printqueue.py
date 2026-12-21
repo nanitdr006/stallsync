@@ -66,6 +66,17 @@ class PrintQueue:
             self._backend_kind = kind
         return self._backend
 
+    def paper_for(self, product: dict) -> dict | None:
+        """Paper the printer should use for this product's sheet (None = driver default)."""
+        if self.cfg.get("print.paper", "auto") != "auto":
+            return None
+        from .layout import compute_layout, paper_code
+
+        lay = compute_layout(product)
+        w, h = lay["sheet_in"]
+        return {"preset": product["sheet"].get("preset"), "code": paper_code(product["sheet"]),
+                "w_in": min(w, h), "h_in": max(w, h)}
+
     def printer_status(self, name: str) -> tuple[bool, str]:
         try:
             return self.backend().status(name)
@@ -352,7 +363,10 @@ class PrintQueue:
             for pid in job["photo_ids"]:
                 p = self.db.photo(pid)
                 pieces.append(Path(p["processed_path"]) if p and p.get("processed_path") else None)
-            sheet = imaging.compose_sheet(pieces, product)
+            ids = sorted(set(job["photo_ids"]))
+            label = (f"{self.cfg.get('event.name', '')}  ·  sheet {job_id}  ·  "
+                     + " ".join(f"#{i}" for i in ids[:30]) + (" …" if len(ids) > 30 else ""))
+            sheet = imaging.compose_sheet(pieces, product, label=label)
             path = self.sheets_dir / f"sheet_{job_id:05d}.jpg"
             dpi = int(product["dpi"])
             sheet.save(path, "JPEG", quality=95, dpi=(dpi, dpi), subsampling=0)
@@ -363,7 +377,8 @@ class PrintQueue:
                 ok, text = backend.status(slot.name)
                 if not ok:
                     raise PrinterError(text)
-            backend.print_image(path, slot.name, f"StallSync sheet {job_id}", self.cfg.get("print.scale", "fill"))
+            backend.print_image(path, slot.name, f"StallSync sheet {job_id}", self.cfg.get("print.scale", "fill"),
+                                paper=self.paper_for(product))
         except Exception as e:  # noqa: BLE001
             self._failed(job_id, slot, e)
             return

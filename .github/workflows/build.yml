@@ -1,0 +1,94 @@
+# Tests every push. On a version tag (v3.0.0, v3.1.0, ...) it also builds the Windows
+# installer and publishes it as a GitHub Release - that is what the app's
+# "Update" button downloads.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pytest httpx
+      - run: python -m pytest -q
+      - name: Self-test (whole app, headless)
+        run: |
+          python -m stallsync --smoke-test smoke.json || (cat smoke.json; exit 1)
+          cat smoke.json
+
+  windows:
+    needs: test-linux
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pytest httpx pyinstaller
+      - run: python -m pytest -q
+
+      - name: Check tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = (python -c "import stallsync; print(stallsync.__version__)").Trim()
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} does not match stallsync.__version__ $v" }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Build StallSync.exe and the installer
+        shell: pwsh
+        run: ./packaging/build.ps1
+
+      - name: Self-test the built exe (incl. a real print to Microsoft Print to PDF)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\StallSync\StallSync.exe -ArgumentList "--smoke-test", "$PWD\smoke-exe.json" -Wait -PassThru
+          Get-Content smoke-exe.json
+          if ($p.ExitCode -ne 0) { throw "self-test failed ($($p.ExitCode))" }
+
+      - name: Silent install test
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\StallSync-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+          $exe = "$env:ProgramFiles\StallSync\StallSync.exe"
+          if (-not (Test-Path $exe)) { throw "not installed: $exe" }
+          if (-not (Test-Path "$env:SystemDrive\StallSync\templates")) { throw "data folder not created" }
+          $p = Start-Process $exe -ArgumentList "--smoke-test", "$PWD\smoke-installed.json" -Wait -PassThru
+          Get-Content smoke-installed.json
+          if ($p.ExitCode -ne 0) { throw "installed self-test failed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StallSync-Setup
+          path: |
+            dist/StallSync-Setup-*.exe
+            smoke-*.json
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = Get-ChildItem dist\StallSync-Setup-*.exe | Select-Object -First 1
+          gh release create "${{ github.ref_name }}" $setup.FullName --title "StallSync ${{ github.ref_name }}" --generate-notes

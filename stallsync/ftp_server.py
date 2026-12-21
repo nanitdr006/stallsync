@@ -53,3 +53,20 @@ def start_ftp(cfg, hub, incoming: Path) -> ThreadedFTPServer | None:
     threading.Thread(target=server.serve_forever, kwargs={"handle_exit": False}, daemon=True, name="ftp").start()
     log.info("FTP server on port %s for cameras: %s", ftp_cfg.get("port"), ", ".join(ftp_cfg.get("users") or {}))
     return server
+
+
+def reload_users(server, cfg, incoming: Path) -> None:
+    """Apply camera logins changed on the dashboard, without restarting the FTP server."""
+    if server is None:
+        return
+    auth = server.handler.authorizer
+    users = {str(k): str(v) for k, v in (cfg.get("sources.ftp.users") or {}).items()}
+    for name in list(auth.user_table):
+        if name not in users or auth.user_table[name]["pwd"] != users[name]:
+            auth.remove_user(name)
+    for name, password in users.items():
+        if not auth.has_user(name):
+            home = incoming / name
+            home.mkdir(parents=True, exist_ok=True)
+            auth.add_user(name, password, str(home), perm="elradfmwMT")
+    log.info("FTP logins now: %s", ", ".join(users) or "none")

@@ -23,7 +23,11 @@ def build_report(db, cfg) -> dict:
     per_product: dict[str, dict] = {}
     per_source: dict[str, dict] = {}
     per_printer: dict[str, int] = {}
+    hourly: dict[int, int] = {}
     for j in done:
+        if j.get("finished"):
+            hour = int(j["finished"] // 3600 * 3600)
+            hourly[hour] = hourly.get(hour, 0) + len(j["photo_ids"])
         pid = j["product"]
         row = per_product.setdefault(pid, {"product": pid, "label": products.get(pid, {}).get("label", pid),
                                            "price": _price(cfg, pid), "pieces": 0, "sheets": 0, "amount": 0.0})
@@ -51,6 +55,7 @@ def build_report(db, cfg) -> dict:
         "products": rows,
         "sources": sorted(per_source.values(), key=lambda r: -r["pieces"]),
         "printers": [{"printer": k, "sheets": v} for k, v in sorted(per_printer.items(), key=lambda kv: -kv[1])],
+        "hourly": [{"t": h, "pieces": n} for h, n in sorted(hourly.items())],
     }
 
 

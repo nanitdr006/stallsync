@@ -3,196 +3,330 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>StallSync Dashboard</title>
+<title>StallSync</title>
+<link rel="icon" href="/icon.png">
 <link rel="stylesheet" href="/static/style.css">
+<script>document.documentElement.dataset.theme = localStorage.getItem("ss-theme") || "light";</script>
 </head>
 <body>
-<header>
-  <div class="brand">Stall<span>Sync</span></div>
-  <button class="event linkish" id="eventName" title="Events: start a new event or open an old one"></button>
-  <span class="chip" id="connChip"><span class="dot" id="connDot"></span><span id="connText">Connecting…</span></span>
-  <span id="printerChips" class="chips" title="Click a printer to pause or resume it"></span>
-  <span class="chip" id="queueChip" title="Pieces waiting to fill a sheet"><span id="qFill">No sheet filling</span></span>
-  <button id="flushBtn" title="Print the half-filled sheet now">Print sheet now</button>
-  <button id="pauseBtn">Pause</button>
-  <div class="seg" id="modeSeg" title="Auto = print as soon as a photo arrives. Approve = you press Print.">
-    <button data-mode="auto">Auto print</button><button data-mode="approve">Approve</button>
+<div class="app">
+
+<!-- ============ sidebar ============ -->
+<aside class="side">
+  <div class="brand"><img src="/icon.png" alt=""><div><b>StallSync</b><span id="version">v—</span></div></div>
+  <nav id="nav">
+    <a data-page="live" class="on"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Live photos<span class="navcount" id="navReady"></span></a>
+    <a data-page="queue"><svg viewBox="0 0 24 24"><path d="M7 8V3h10v5M6 17H4v-7h16v7h-2M7 14h10v7H7z"/></svg>Print queue<span class="navcount warn" id="navQueue"></span></a>
+    <a data-page="products"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 7h3v3H8zM13 7h3v3h-3zM8 13h3v3H8zM13 13h3v3h-3z"/></svg>Products &amp; sheets</a>
+    <a data-page="sales"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Sales</a>
+    <a data-page="events"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Events</a>
+    <a data-page="devices"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>Phones &amp; cameras<span class="navcount ok" id="navDevices"></span></a>
+    <a data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings<span class="navcount new" id="navUpdate" hidden>NEW</span></a>
+  </nav>
+  <div class="side-foot">
+    <div class="conn"><span class="dot" id="connDot"></span><span id="connText">Connecting…</span></div>
+    <div class="side-btns">
+      <button class="ghost" id="themeBtn" title="Light / dark"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg></button>
+      <button class="ghost" id="lockBtn" title="Lock the dashboard" hidden><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button>
+    </div>
   </div>
-  <select id="productSel" title="What are we printing?"></select>
-  <button id="settingsBtn">Settings</button>
-  <button id="lockBtn" hidden title="Lock the dashboard (PIN needed to open again)">Lock</button>
-</header>
+</aside>
 
-<div id="pauseBanner" class="banner" hidden><b id="pauseReason">Printing paused</b><button class="primary" id="resumeBtn">Resume printing</button></div>
-<div id="alerts"></div>
-
+<!-- ============ main ============ -->
 <main>
-  <section>
-    <div class="tabs" id="tabs">
-      <button data-f="all" class="on">All<span class="count"></span></button>
-      <button data-f="ready">Waiting<span class="count"></span></button>
-      <button data-f="queued">In queue<span class="count"></span></button>
-      <button data-f="printed">Printed<span class="count"></span></button>
-      <button data-f="rejected">Rejected<span class="count"></span></button>
-      <button data-f="error">Problems<span class="count"></span></button>
+  <header class="topbar">
+    <button class="event-pill" id="eventPill" title="Events"><span class="pulse"></span><span id="eventName">—</span></button>
+    <div class="seg" id="modeSeg" title="Auto: every photo prints. Approve: you click Print.">
+      <button data-mode="auto">Auto print</button><button data-mode="approve">Approve first</button>
+    </div>
+    <label class="prod-pick" title="New photos are made as this product"><span>New photos as</span><select id="productSel"></select></label>
+    <div class="grow"></div>
+    <div class="chips" id="printerChips"></div>
+    <button id="flushBtn" class="soft" title="Print the sheet now, even if it is not full">Print sheet now</button>
+    <button id="pauseBtn" class="soft">Pause</button>
+  </header>
+
+  <div class="banner" id="pauseBanner" hidden>
+    <svg viewBox="0 0 24 24"><path d="M12 3l10 18H2zM12 10v5M12 18h.01"/></svg>
+    <span id="pauseReason">Printing paused</span><button class="primary" id="resumeBtn">Resume printing</button>
+  </div>
+  <div class="banner info" id="updateBanner" hidden>
+    <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>
+    <span id="updateBannerText"></span><button class="primary" data-goto="settings" data-anchor="updatesCard">See update</button>
+  </div>
+
+  <!-- ---------- Live ---------- -->
+  <section class="page on" id="page-live">
+    <div class="kpis" id="liveKpis"></div>
+    <div class="fillbars" id="fillBars"></div>
+    <div class="toolbar">
+      <div class="tabs" id="tabs">
+        <button data-f="all" class="on">All<span class="count"></span></button>
+        <button data-f="ready">Waiting<span class="count"></span></button>
+        <button data-f="queued">In queue<span class="count"></span></button>
+        <button data-f="printed">Printed<span class="count"></span></button>
+        <button data-f="rejected">Rejected<span class="count"></span></button>
+        <button data-f="error">Problems<span class="count"></span></button>
+      </div>
+      <div class="grow"></div>
+      <label class="sizer" title="Photo size"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><input type="range" id="cardSize" min="150" max="320" value="200"></label>
     </div>
     <div class="grid" id="grid"></div>
-    <div class="empty" id="empty" hidden>
-      <p style="font-size:16px;color:var(--text)">Waiting for photos…</p>
-      <p>Shoot with the tethered Canon, send over camera FTP, or open the phone upload page (QR on the right).</p>
+    <div class="empty" id="empty">
+      <div class="empty-art"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg></div>
+      <h3>Waiting for the first photo</h3>
+      <p>Take a picture with the Canon camera, or scan the phone QR on <a data-goto="devices">Phones &amp; cameras</a>. Photos appear here in about a second.</p>
     </div>
   </section>
 
-  <aside>
-    <div class="box">
-      <h3>Phones: scan to upload</h3>
-      <div class="qr">
-        <img id="qrUpload" alt="QR code for the phone upload page">
-        <div class="small">
-          <div>Join the stall Wi-Fi, then open:</div>
-          <a id="uploadUrl" target="_blank"></a>
-          <div class="muted" id="otherIps" style="margin-top:6px"></div>
+  <!-- ---------- Print queue ---------- -->
+  <section class="page" id="page-queue">
+    <h1>Print queue</h1>
+    <div class="printer-cards" id="printerCards"></div>
+    <div class="panel">
+      <div class="panel-head"><h2>Sheets filling now</h2><span class="muted small" id="batchInfo"></span></div>
+      <div class="fillbars big" id="fillBars2"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Recent sheets</h2></div>
+      <div class="jobs" id="jobs"><p class="muted">No sheets printed yet.</p></div>
+    </div>
+  </section>
+
+  <!-- ---------- Products ---------- -->
+  <section class="page" id="page-products">
+    <div class="page-head"><h1>Products &amp; sheets</h1><div class="grow"></div><button class="primary" id="newProductBtn">+ New product</button></div>
+    <p class="lead">Each product is one magnet or print size. StallSync arranges as many as fit on the sheet automatically, on a plain white background.</p>
+    <div class="products-layout">
+      <div class="product-list" id="productList"></div>
+      <div class="panel editor" id="editor">
+        <div class="editor-head">
+          <div><h2 id="edTitle">Product</h2><span class="muted small" id="edId"></span></div>
+          <div class="grow"></div>
+          <div class="seg small" id="unitSeg"><button data-u="in" class="on">inch</button><button data-u="mm">mm</button><button data-u="cm">cm</button></div>
+        </div>
+        <div class="editor-body">
+          <div class="editor-form">
+            <div class="field-row">
+              <label class="field grow2"><span>Name</span><input id="p_label" maxlength="60"></label>
+              <label class="field"><span>Price <i id="p_cur"></i></span><input id="p_price" type="number" min="0" step="1"></label>
+            </div>
+            <h3>Piece size <span class="muted small">(one magnet or photo)</span></h3>
+            <div class="quick" id="quickSizes"></div>
+            <div class="field-row">
+              <label class="field"><span>Width <i class="u"></i></span><input id="p_w" type="number" step="0.01" min="0.3"></label>
+              <span class="times">×</span>
+              <label class="field"><span>Height <i class="u"></i></span><input id="p_h" type="number" step="0.01" min="0.3"></label>
+              <button class="soft swap" id="p_swap" title="Swap width and height">⇄</button>
+            </div>
+            <h3>Sheet</h3>
+            <div class="field-row">
+              <label class="field" style="flex-basis:100%"><span>Paper</span><select id="p_preset"></select></label>
+            </div>
+            <div class="field-row">
+              <label class="field"><span>Turn sheet</span><select id="p_orient"><option value="auto">Best fit</option><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
+            </div>
+            <div class="field-row" id="customRow" hidden>
+              <label class="field"><span>Sheet width <i class="u"></i></span><input id="p_sw" type="number" step="0.01" min="1"></label>
+              <span class="times">×</span>
+              <label class="field"><span>Sheet height <i class="u"></i></span><input id="p_sh" type="number" step="0.01" min="1"></label>
+            </div>
+            <div class="field-row">
+              <label class="field"><span>Margin <i class="u"></i></span><input id="p_margin" type="number" step="0.01" min="0"></label>
+              <label class="field"><span>Gap <i class="u"></i></span><input id="p_gap" type="number" step="0.01" min="0"></label>
+              <label class="field"><span>Arrange</span><select id="p_layout"><option value="auto">Auto</option><option value="manual">Fixed grid</option></select></label>
+            </div>
+            <div class="field-row" id="manualRow" hidden>
+              <label class="field"><span>Columns</span><input id="p_cols" type="number" min="1" max="30"></label>
+              <label class="field"><span>Rows</span><input id="p_rows" type="number" min="1" max="30"></label>
+            </div>
+            <div class="checks">
+              <label><input type="checkbox" id="p_rotate"> Turn pieces if more fit</label>
+              <label><input type="checkbox" id="p_cut"> Cut marks</label>
+              <label><input type="checkbox" id="p_sheetlabel"> Small sheet number at the bottom</label>
+            </div>
+            <details class="adv">
+              <summary>Photo options</summary>
+              <div class="field-row">
+                <label class="field"><span>Crop</span><select id="p_crop"><option value="face_center">Keep faces in the middle</option><option value="center">Centre</option><option value="fit">Whole photo (no crop)</option></select></label>
+                <label class="field"><span>White border <i class="u"></i></span><input id="p_border" type="number" step="0.01" min="0"></label>
+                <label class="field"><span>Quality (DPI)</span><input id="p_dpi" type="number" min="150" max="600" step="50"></label>
+              </div>
+              <div class="checks"><label><input type="checkbox" id="p_match"> Turn the piece to match landscape photos</label></div>
+              <div class="field-row">
+                <label class="field grow2"><span>Frame (optional PNG overlay)</span><select id="p_template"></select></label>
+                <label class="field"><span>&nbsp;</span><span class="file-btn soft">Upload frame<input type="file" id="p_template_file" accept="image/png"></span></label>
+              </div>
+              <div class="checks"><label><input type="checkbox" id="p_text_on"> Print text on each piece</label></div>
+              <div class="field-row" id="textRow">
+                <label class="field grow2"><span>Text ({event}, {date} work)</span><input id="p_text"></label>
+                <label class="field"><span>Size pt</span><input id="p_text_size" type="number" min="4" max="72"></label>
+                <label class="field"><span>Colour</span><input id="p_text_color" type="color"></label>
+              </div>
+            </details>
+            <p class="problem" id="p_problem"></p>
+          </div>
+          <div class="preview">
+            <div class="preview-stage"><svg id="sheetSvg" viewBox="0 0 100 100"></svg></div>
+            <div class="preview-count"><b id="pvCount">–</b><span id="pvText">pieces per sheet</span></div>
+            <div class="muted small center" id="pvDetail"></div>
+          </div>
+        </div>
+        <div class="editor-foot">
+          <button class="danger-soft" id="p_delete">Delete</button>
+          <button class="soft" id="p_dup">Duplicate</button>
+          <div class="grow"></div>
+          <span class="muted small" id="p_dirty"></span>
+          <button class="soft" id="p_save">Save</button>
+          <button class="primary" id="p_save_active">Save &amp; use for new photos</button>
         </div>
       </div>
-      <div class="qr" id="wifiQrBox" hidden style="margin-top:10px">
-        <img id="qrWifi" alt="QR code to join the Wi-Fi">
-        <div class="small">Scan to join Wi-Fi<br><b id="wifiName"></b></div>
+    </div>
+  </section>
+
+  <!-- ---------- Sales ---------- -->
+  <section class="page" id="page-sales">
+    <div class="page-head"><h1>Sales</h1><span class="muted" id="salesEvent"></span><div class="grow"></div><a class="btn soft" href="/api/report.csv" download>Download CSV</a></div>
+    <div class="sales-top">
+      <div class="hero-card"><span>Amount this event</span><b id="heroAmount">–</b><small id="heroSub"></small></div>
+      <div class="kpis small" id="salesKpis"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Pieces printed per hour</h2><div class="grow"></div><button class="link" id="hourlyTableBtn">Show table</button></div>
+      <div class="chart" id="hourlyChart"></div>
+      <div id="hourlyTable" hidden></div>
+    </div>
+    <div class="cols3">
+      <div class="panel"><div class="panel-head"><h2>By product</h2></div><div id="byProduct"></div></div>
+      <div class="panel"><div class="panel-head"><h2>By phone / camera</h2></div><div id="bySource"></div></div>
+      <div class="panel"><div class="panel-head"><h2>By printer</h2></div><div id="byPrinter"></div></div>
+    </div>
+  </section>
+
+  <!-- ---------- Events ---------- -->
+  <section class="page" id="page-events">
+    <h1>Events</h1>
+    <p class="lead">Each event keeps its own photos, sheets and sales in its own folder. Start a new one for every function or day.</p>
+    <div class="panel new-event">
+      <h2>Start a new event</h2>
+      <div class="field-row"><label class="field grow2"><span>Name</span><input id="newEventName" placeholder="Sharma wedding"></label><button class="primary" id="newEventBtn">Start event</button></div>
+    </div>
+    <div class="event-list" id="eventsList"></div>
+  </section>
+
+  <!-- ---------- Devices ---------- -->
+  <section class="page" id="page-devices">
+    <h1>Phones &amp; cameras</h1>
+    <div class="cols2">
+      <div class="panel qr-panel">
+        <h2>Phones: scan to send photos</h2>
+        <div class="qr-row">
+          <div class="qr" id="wifiQrBox" hidden><img id="qrWifi" alt=""><span>1. Join Wi-Fi <b id="wifiName"></b></span></div>
+          <div class="qr"><img id="qrUpload" alt=""><span><span id="qrStep">2. </span>Open the upload page</span></div>
+        </div>
+        <a class="url" id="uploadUrl" target="_blank"></a>
+        <div class="muted small" id="otherIps"></div>
+      </div>
+      <div class="panel">
+        <h2>Connected devices</h2>
+        <div id="devices"><p class="muted">No phone or camera has sent a photo yet.</p></div>
       </div>
     </div>
-
-    <div class="box">
-      <h3>Camera connections</h3>
-      <div class="kv" id="sources"></div>
+    <div class="cols2">
+      <div class="panel">
+        <h2>Canon camera over Wi-Fi (FTP)</h2>
+        <div id="ftpInfo"></div>
+        <h3>Camera logins</h3>
+        <div class="ftp-users" id="ftpUsers"></div>
+        <div class="row-btns"><button class="soft" id="ftpAdd">+ Add camera</button><div class="grow"></div><button class="primary" id="ftpSave">Save logins</button></div>
+      </div>
+      <div class="panel">
+        <h2>Camera on USB cable</h2>
+        <p class="muted">Set Canon EOS Utility (or any tether app) to save into this folder. Photos there are picked up at once.</p>
+        <div id="hotFolders"></div>
+      </div>
     </div>
+  </section>
 
-    <div class="box">
-      <h3>Devices</h3>
-      <div class="list" id="devices"><span class="muted small">No device has sent a photo yet.</span></div>
+  <!-- ---------- Settings ---------- -->
+  <section class="page" id="page-settings">
+    <div class="page-head"><h1>Settings</h1><div class="grow"></div><span class="problem" id="s_error"></span><button class="primary" id="s_save">Save settings</button></div>
+    <div class="settings-grid">
+      <div class="panel">
+        <h2><i class="ic c1"></i>Event</h2>
+        <label class="field"><span>Event name</span><input id="s_event_name"></label>
+        <label class="field"><span>Date text (empty = today)</span><input id="s_event_date"></label>
+        <label class="field"><span>Currency symbol</span><input id="s_currency" maxlength="4"></label>
+      </div>
+      <div class="panel">
+        <h2><i class="ic c2"></i>Printing</h2>
+        <div class="field-row">
+          <label class="field"><span>Mode</span><select id="s_mode"><option value="auto">Auto print</option><option value="approve">Approve first</option></select></label>
+          <label class="field"><span>Copies per photo</span><input id="s_copies" type="number" min="1" max="20"></label>
+        </div>
+        <label class="field"><span>Wait to fill a sheet (seconds)</span><input id="s_batch" type="number" min="0" max="600"></label>
+        <div class="field"><span>Printers (ticked ones share the work; if one fails the next takes over)</span><div class="printer-checks" id="s_printers"></div><span class="muted small" id="s_backend"></span></div>
+        <div class="field-row">
+          <label class="field"><span>Paper size</span><select id="s_paper"><option value="auto">StallSync sets it</option><option value="driver">Printer's own setting</option></select></label>
+          <label class="field"><span>Size on paper</span><select id="s_scale"><option value="fill">Actual size</option><option value="fit">Shrink to fit</option></select></label>
+        </div>
+        <p class="muted small">“StallSync sets it” picks A4, A3… from the product. “Actual size” keeps magnets at their exact inches.</p>
+        <div class="checks"><label><input type="checkbox" id="s_check_status"> Check the printer is ready before each sheet</label></div>
+      </div>
+      <div class="panel">
+        <h2><i class="ic c3"></i>Photo look</h2>
+        <label class="field"><span>Colour style</span><select id="s_preset"></select></label>
+        <label class="slider"><span>Brightness</span><input type="range" id="s_b" min="0.5" max="1.6" step="0.05"><b id="v_b"></b></label>
+        <label class="slider"><span>Contrast</span><input type="range" id="s_c" min="0.5" max="1.6" step="0.05"><b id="v_c"></b></label>
+        <label class="slider"><span>Colour</span><input type="range" id="s_s" min="0" max="2" step="0.05"><b id="v_s"></b></label>
+        <button class="soft" id="s_apply_waiting">Apply to photos not printed yet</button>
+      </div>
+      <div class="panel">
+        <h2><i class="ic c4"></i>Phones</h2>
+        <div class="checks"><label><input type="checkbox" id="s_upload_on"> Phones can send photos with the upload page</label></div>
+        <label class="field"><span>Photo size from phones (longest side, px)</span><input id="s_maxside" type="number" min="800" max="6000" step="100"></label>
+        <label class="field"><span>Wi-Fi name for the QR code (optional)</span><input id="s_wifi_ssid"></label>
+        <label class="field"><span>Wi-Fi password</span><input id="s_wifi_pw"></label>
+      </div>
+      <div class="panel">
+        <h2><i class="ic c5"></i>Security &amp; look</h2>
+        <label class="field"><span>Dashboard PIN (empty = no PIN; phones never need it)</span><input id="s_pin" inputmode="numeric" maxlength="12"></label>
+        <div class="field-row">
+          <label class="field"><span>Theme</span><select id="s_theme"><option value="light">Light</option><option value="dark">Dark</option></select></label>
+        </div>
+        <div class="checks"><label><input type="checkbox" id="s_sound"> Sounds for new photos and problems</label></div>
+      </div>
+      <div class="panel update-card" id="updatesCard">
+        <h2><i class="ic c6"></i>Updates</h2>
+        <div class="update-state" id="updState"></div>
+        <div class="progress" id="updProgress" hidden><i></i></div>
+        <div class="notes" id="updNotes" hidden></div>
+        <div class="row-btns">
+          <button class="soft" id="updCheck">Check for updates</button>
+          <button class="primary" id="updInstall" hidden>Update now</button>
+        </div>
+        <div class="checks"><label><input type="checkbox" id="s_auto_update"> Check automatically when there is internet</label></div>
+        <p class="muted small">Your photos, events and settings are kept in <code id="dataDir"></code> and are never touched by an update.</p>
+      </div>
     </div>
-
-    <div class="box">
-      <h3>Recent sheets</h3>
-      <div class="list" id="jobs"><span class="muted small">Nothing printed yet.</span></div>
-    </div>
-
-    <div class="box">
-      <h3>Sales <a class="small" href="/api/report.csv" style="float:right;color:var(--accent);text-transform:none;letter-spacing:0">Download report (CSV)</a></h3>
-      <div class="stats" id="sales"></div>
-      <div class="list small" id="salesProducts" style="margin-top:8px"></div>
-    </div>
-
-    <div class="box">
-      <h3>Speed</h3>
-      <div class="stats" id="stats"></div>
-    </div>
-  </aside>
+  </section>
 </main>
+</div>
 
-<!-- photo / sheet viewer -->
+<div class="toasts" id="alerts"></div>
+
+<!-- viewer -->
 <div class="modal" id="viewer"><img alt=""></div>
 
-<!-- crop editor -->
+<!-- crop -->
 <div class="modal" id="cropModal">
-  <div class="sheet">
-    <header><h2>Adjust crop <span class="muted" id="cropTitle"></span></h2><button data-close>Close</button></header>
-    <div class="body" style="text-align:center">
+  <div class="dialog">
+    <header><h2>Adjust crop <span class="muted" id="cropTitle"></span></h2><button class="ghost" data-close>✕</button></header>
+    <div class="body center">
       <div class="crop-wrap" id="cropWrap"><img id="cropImg" alt=""><div class="crop-box" id="cropBox"></div></div>
-      <div class="crop-tools">
-        <span class="muted">Zoom</span><input type="range" id="cropZoom" min="0.15" max="1" step="0.01" value="1">
-        <span class="hint">Drag the box to move it.</span>
-      </div>
+      <div class="crop-tools"><span class="muted">Zoom</span><input type="range" id="cropZoom" min="0.15" max="1" step="0.01" value="1"><span class="muted small">Drag the box to move it.</span></div>
     </div>
-    <footer>
-      <button id="cropAuto">Use auto crop</button>
-      <button id="cropSave">Save</button>
-      <button class="primary" id="cropPrint">Save &amp; print</button>
-    </footer>
-  </div>
-</div>
-
-<!-- events -->
-<div class="modal" id="eventsModal">
-  <div class="sheet" style="width:min(640px,100%)">
-    <header><h2>Events</h2><button data-close>Close</button></header>
-    <div class="body">
-      <div class="field"><label>Start a new event (new photos, sheets and sales start from zero)</label>
-        <div class="inline"><input type="text" id="newEventName" placeholder="e.g. Sharma Wedding" style="flex:1">
-          <button class="primary" id="newEventBtn">Start new event</button></div></div>
-      <h3 class="muted small" style="margin:18px 0 8px;text-transform:uppercase;letter-spacing:.6px">All events on this laptop</h3>
-      <div class="list" id="eventsList"></div>
-      <p class="hint" style="margin-top:14px">Switch events only when no one is shooting. Photos and sheets of every event stay in its own folder.</p>
-    </div>
-  </div>
-</div>
-
-<!-- settings -->
-<div class="modal" id="settingsModal">
-  <div class="sheet">
-    <header><h2>Settings</h2><button data-close>Close</button></header>
-    <div class="body">
-      <div class="form">
-        <fieldset><legend>Event</legend>
-          <div class="field"><label>Event name</label><input type="text" id="s_event_name"></div>
-          <div class="field"><label>Date text (empty = today)</label><input type="text" id="s_event_date"></div>
-          <div class="field"><label>Dashboard PIN (empty = no PIN; phones never need it)</label><input type="password" id="s_pin" inputmode="numeric" autocomplete="new-password"></div>
-          <div class="field"><label>Currency for the sales report</label><input type="text" id="s_currency" maxlength="6"></div>
-          <div class="field"><label>Wi-Fi name (for the QR code)</label><input type="text" id="s_wifi_ssid"></div>
-          <div class="field"><label>Wi-Fi password</label><input type="password" id="s_wifi_pw"></div>
-        </fieldset>
-
-        <fieldset><legend>Printing</legend>
-          <div class="field"><label>Mode</label>
-            <select id="s_mode"><option value="auto">Auto print every photo</option><option value="approve">Approve first (I press Print)</option></select></div>
-          <div class="field"><label>Magnets per photo (auto mode)</label><input type="number" id="s_copies" min="1" max="20"></div>
-          <div class="field"><label>Wait to fill a sheet (seconds)</label><input type="number" id="s_batch" min="0" max="600"></div>
-          <div class="field"><label>Printers (tick one or more: sheets go to whichever is free)</label>
-            <div id="s_printers" class="checklist"></div><span class="hint" id="s_backend"></span></div>
-          <div class="field"><label><input type="checkbox" id="s_check_status"> Check the printer is ready before each sheet</label>
-            <span class="hint">Untick only if Windows wrongly says a working printer is offline.</span></div>
-          <div class="field"><label>Scale</label>
-            <select id="s_scale"><option value="fill">Fill paper (borderless)</option><option value="fit">Fit inside margins</option></select></div>
-        </fieldset>
-
-        <fieldset><legend>Product: <span id="s_prod_label"></span></legend>
-          <div class="field"><label>Crop</label>
-            <select id="s_crop"><option value="face_center">Auto, keep faces in frame</option><option value="center">Centre</option><option value="fit">Whole photo (no crop)</option></select></div>
-          <div class="field"><label>Price per piece (<span id="s_cur_label"></span>)</label><input type="number" id="s_price" min="0" step="1"></div>
-          <div class="field"><label>Frame template (PNG with a transparent window)</label>
-            <select id="s_template"></select>
-            <div class="inline"><input type="file" id="s_template_file" accept="image/png" style="width:auto"></div></div>
-          <div class="field"><label>Photo area inside the frame: x, y, width, height (0–1)</label>
-            <div class="inline"><input type="number" step="0.01" id="s_area0"><input type="number" step="0.01" id="s_area1"><input type="number" step="0.01" id="s_area2"><input type="number" step="0.01" id="s_area3"></div></div>
-          <div class="field"><label>Sheet layout: columns × rows, gap (in)</label>
-            <div class="inline"><input type="number" min="1" id="s_cols"><input type="number" min="1" id="s_rows"><input type="number" step="0.05" min="0" id="s_gap">
-              <label style="color:var(--text)"><input type="checkbox" id="s_cut"> cut marks</label></div>
-            <span class="problem" id="s_layout_problem"></span></div>
-        </fieldset>
-
-        <fieldset><legend>Text on the magnet</legend>
-          <div class="field"><label><input type="checkbox" id="s_text_on"> Show text</label></div>
-          <div class="field"><label>Text ({event} and {date} work)</label><input type="text" id="s_text"></div>
-          <div class="field"><label>Size (pt) and colour</label>
-            <div class="inline"><input type="number" id="s_text_size" min="4" max="72"><input type="color" id="s_text_color" style="width:48px;height:32px;padding:0;border:0;background:none"></div></div>
-        </fieldset>
-
-        <fieldset><legend>Colour</legend>
-          <div class="field"><label>Preset</label><select id="s_preset"></select></div>
-          <div class="field"><label>Brightness <span id="v_b"></span></label><input type="range" id="s_b" min="0.6" max="1.6" step="0.02"></div>
-          <div class="field"><label>Contrast <span id="v_c"></span></label><input type="range" id="s_c" min="0.6" max="1.6" step="0.02"></div>
-          <div class="field"><label>Saturation <span id="v_s"></span></label><input type="range" id="s_s" min="0" max="2" step="0.02"></div>
-        </fieldset>
-
-        <fieldset><legend>Phones</legend>
-          <div class="field"><label><input type="checkbox" id="s_upload_on"> Allow phone upload page</label></div>
-          <div class="field"><label>Shrink phone photos to (pixels, long side)</label><input type="number" id="s_maxside" min="800" max="8000" step="100"></div>
-        </fieldset>
-      </div>
-    </div>
-    <footer>
-      <span class="problem" id="s_error" style="margin-right:auto;align-self:center"></span>
-      <button id="s_apply_waiting" title="Re-make photos that are waiting, using the new frame/colour/text">Apply to waiting photos</button>
-      <button class="primary" id="s_save">Save settings</button>
-    </footer>
+    <footer><button class="soft" id="cropAuto">Use auto crop</button><div class="grow"></div><button class="soft" id="cropSave">Save</button><button class="primary" id="cropPrint">Save &amp; print</button></footer>
   </div>
 </div>
 

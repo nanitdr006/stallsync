@@ -30,7 +30,8 @@ class FolderBackend:
     def status(self, printer: str) -> tuple[bool, str]:
         return True, "Save-only mode (no printer)"
 
-    def print_image(self, path: Path, printer: str, title: str, scale: str) -> None:
+    def print_image(self, path: Path, printer: str, title: str, scale: str, paper: dict | None = None,
+                    output: str | None = None) -> None:
         log.info("folder backend: sheet saved at %s (not printed)", path)
 
 
@@ -62,10 +63,18 @@ class CupsBackend:
         ok = "disabled" not in out
         return ok, out.strip() or p
 
-    def print_image(self, path: Path, printer: str, title: str, scale: str) -> None:
+    def print_image(self, path: Path, printer: str, title: str, scale: str, paper: dict | None = None,
+                    output: str | None = None) -> None:
         cmd = ["lp", "-t", title]
         if printer:
             cmd += ["-d", printer]
+        if paper:
+            preset = str(paper.get("preset") or "")
+            media = {"A3": "A3", "A4": "A4", "A5": "A5", "A6": "A6", "Letter": "Letter", "Legal": "Legal",
+                     "Tabloid (11x17)": "Tabloid"}.get(preset)
+            if not media:
+                media = f"Custom.{paper['w_in']:g}x{paper['h_in']:g}in"
+            cmd += ["-o", f"media={media}"]
         cmd += ["-o", "fit-to-page" if scale == "fit" else "fill", str(path)]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         if r.returncode != 0:
@@ -134,9 +143,36 @@ class WindowsBackend:
         text = f"{name}: " + (", ".join(words) if words else "Ready") + (f" ({jobs} in Windows queue)" if jobs else "")
         return ok, text
 
-    def print_image(self, path: Path, printer: str, title: str, scale: str) -> None:
-        import win32con
+    @staticmethod
+    def _devmode(name: str, paper: dict | None):
+        """The printer's own settings, with the paper set to our sheet size when we know it."""
         import win32print
+
+        h = win32print.OpenPrinter(name)
+        try:
+            dm = win32print.GetPrinter(h, 2)["pDevMode"]
+            if dm is None or not paper:
+                return dm
+            DM_ORIENTATION, DM_PAPERSIZE, DM_PAPERLENGTH, DM_PAPERWIDTH = 0x1, 0x2, 0x4, 0x8
+            dm.Orientation = 1  # portrait; the sheet image is turned to match the paper
+            if paper.get("code"):
+                dm.PaperSize = int(paper["code"])
+                dm.Fields = (dm.Fields | DM_PAPERSIZE | DM_ORIENTATION) & ~(DM_PAPERLENGTH | DM_PAPERWIDTH)
+            else:  # custom size in tenths of a millimetre; many photo printers accept it
+                dm.PaperSize = 256  # DMPAPER_USER
+                dm.PaperWidth = int(round(paper["w_in"] * 254))
+                dm.PaperLength = int(round(paper["h_in"] * 254))
+                dm.Fields = dm.Fields | DM_PAPERSIZE | DM_PAPERWIDTH | DM_PAPERLENGTH | DM_ORIENTATION
+            # let the driver check and complete the settings
+            win32print.DocumentProperties(0, h, name, dm, dm, 2 | 8)  # DM_OUT_BUFFER | DM_IN_BUFFER
+            return dm
+        finally:
+            win32print.ClosePrinter(h)
+
+    def print_image(self, path: Path, printer: str, title: str, scale: str, paper: dict | None = None,
+                    output: str | None = None) -> None:
+        import win32con
+        import win32gui
         import win32ui
         from PIL import ImageWin
 
@@ -145,24 +181,33 @@ class WindowsBackend:
             raise PrinterError("No printer selected and no Windows default printer")
         img = Image.open(path)
         img.load()
-        hdc = win32ui.CreateDC()
+        hdc = None
         try:
-            hdc.CreatePrinterDC(name)
+            try:
+                dm = self._devmode(name, paper)
+                hdc = win32ui.CreateDCFromHandle(win32gui.CreateDC("WINSPOOL", name, dm))
+            except Exception as e:  # noqa: BLE001  (driver refused the paper size: use its defaults)
+                log.warning("%s: could not set paper size (%s), using the driver's paper", name, e)
+                hdc = win32ui.CreateDC()
+                hdc.CreatePrinterDC(name)
             pw, ph = hdc.GetDeviceCaps(win32con.HORZRES), hdc.GetDeviceCaps(win32con.VERTRES)
             fw, fh = hdc.GetDeviceCaps(win32con.PHYSICALWIDTH), hdc.GetDeviceCaps(win32con.PHYSICALHEIGHT)
             offx, offy = hdc.GetDeviceCaps(win32con.PHYSICALOFFSETX), hdc.GetDeviceCaps(win32con.PHYSICALOFFSETY)
             # rotate the sheet to match the paper orientation
-            if (img.width > img.height) != (fw > fh):
+            if (img.width > img.height) != (fw > fh) and img.width != img.height:
                 img = img.rotate(90, expand=True)
             if scale == "fit":
                 ratio = min(pw / img.width, ph / img.height)
                 w, h = int(img.width * ratio), int(img.height * ratio)
                 x, y = (pw - w) // 2, (ph - h) // 2
-            else:  # fill the physical paper, the driver crops the unprintable edge
+            else:  # actual size on the physical paper; the driver clips the unprintable edge
                 ratio = max(fw / img.width, fh / img.height)
                 w, h = int(img.width * ratio), int(img.height * ratio)
                 x, y = (fw - w) // 2 - offx, (fh - h) // 2 - offy
-            hdc.StartDoc(title)
+            if output:
+                hdc.StartDoc(title, output)
+            else:
+                hdc.StartDoc(title)
             hdc.StartPage()
             ImageWin.Dib(img.convert("RGB")).draw(hdc.GetHandleOutput(), (x, y, x + w, y + h))
             hdc.EndPage()
@@ -172,10 +217,11 @@ class WindowsBackend:
         except Exception as e:  # noqa: BLE001
             raise PrinterError(f"{name}: {e}") from e
         finally:
-            try:
-                hdc.DeleteDC()
-            except Exception:  # noqa: BLE001
-                pass
+            if hdc is not None:
+                try:
+                    hdc.DeleteDC()
+                except Exception:  # noqa: BLE001
+                    pass
 
 
 def make_backend(kind: str):

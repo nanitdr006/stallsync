@@ -14,7 +14,57 @@ from pathlib import Path
 
 import yaml
 
+# Every product (piece size) gets these keys; config.yaml only needs what differs.
+PRODUCT_BASE: dict = {
+    "label": "Product",
+    "price": 0,
+    "size_in": [2, 2],  # width x height of ONE piece (magnet / photo), inches
+    "dpi": 300,
+    "crop": "face_center",  # face_center | center | fit
+    "match_orientation": False,  # landscape photos become landscape pieces
+    "fit_background": "#ffffff",
+    "border_in": 0.0,  # white border inside each piece (hides small cutting errors)
+    "template": "",  # optional PNG frame with a transparent window
+    "template_landscape": "",
+    "photo_area": [0, 0, 1, 1],
+    "text": {"enabled": False, "content": "{event} | {date}", "area": [0, 0.9, 1, 0.1],
+             "size_pt": 9, "color": "#ffffff"},
+    "sheet": {
+        "preset": "A4",  # A4, A3, A5, A6, Letter, Legal, 4x6, 5x7, ... or Custom
+        "size_in": [8.27, 11.69],  # used when preset is Custom
+        "orientation": "auto",  # auto | portrait | landscape
+        "margin_in": 0.2,  # blank edge of the sheet (most A4 printers cannot print the last ~5 mm)
+        "gap_in": 0.1,  # space between pieces, for cutting
+        "layout": "auto",  # auto = as many as fit, or [columns, rows]
+        "rotate": True,  # allow turning pieces 90 degrees if more fit
+        "cut_marks": True,
+        "label": True,  # small "sheet 12 · photos #34 #35" line in the bottom margin
+    },
+}
+
+
+def _product(**kw) -> dict:
+    p = copy.deepcopy(PRODUCT_BASE)
+    sheet = kw.pop("sheet", {})
+    p.update(kw)
+    p["sheet"].update(sheet)
+    return p
+
+
+DEFAULT_PRODUCTS: dict = {
+    "magnet_2x2_a4": _product(label="Magnet 2x2 in on A4", size_in=[2, 2]),
+    "magnet_2_5x3_5_a4": _product(label="Magnet 2.5x3.5 in on A4", size_in=[2.5, 3.5]),
+    "magnet_2x3_a4": _product(label="Magnet 2x3 in on A4", size_in=[2, 3]),
+    "magnet_2x3_4x6": _product(label="Magnet 2x3 in on 4x6 (photo printer)", size_in=[2, 3],
+                               sheet={"preset": "4x6", "size_in": [4, 6], "orientation": "portrait",
+                                      "margin_in": 0.0, "gap_in": 0.0, "label": False}),
+    "photo_4x6": _product(label="Photo 4x6 in", size_in=[4, 6], match_orientation=True,
+                          sheet={"preset": "4x6", "size_in": [4, 6], "margin_in": 0.0, "gap_in": 0.0,
+                                 "cut_marks": False, "label": False}),
+}
+
 DEFAULTS: dict = {
+    "config_version": 3,
     "event": {
         "name": "My Event",
         "folder": "events/my_event",
@@ -31,6 +81,8 @@ DEFAULTS: dict = {
         "dashboard_pin": "",  # empty = no PIN. Phones can always use the upload page.
     },
     "report": {"currency": "₹"},
+    "update": {"repo": "nanitdr006/stallsync", "auto_check": True},
+    "ui": {"theme": "light", "sound": True},
     "sources": {
         "hot_folders": ["hotfolder"],
         "recursive": True,
@@ -43,59 +95,8 @@ DEFAULTS: dict = {
         "upload": {"enabled": True, "max_side": 2400, "jpeg_quality": 90},
         "extensions": [".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"],
     },
-    "active_product": "magnet_2x3",
-    "products": {
-        "magnet_2x3": {
-            "label": "Magnet 2x3 in (4 per 4x6 sheet)",
-            "price": 0,
-            "size_in": [2, 3],
-            "dpi": 300,
-            "crop": "face_center",
-            "match_orientation": False,
-            "fit_background": "#ffffff",
-            "template": "templates/sample_frame_2x3.png",
-            "template_landscape": "",
-            "photo_area": [0.06, 0.05, 0.88, 0.78],
-            "text": {
-                "enabled": True,
-                "content": "{event}",
-                "area": [0.0, 0.84, 1.0, 0.14],
-                "size_pt": 9,
-                "color": "#ffffff",
-            },
-            "sheet": {"size_in": [4, 6], "layout": [2, 2], "gap_in": 0.0, "cut_marks": True},
-        },
-        "magnet_2_5x3_5": {
-            "label": "Magnet 2.5x3.5 in (2 per 6x4 sheet)",
-            "price": 0,
-            "size_in": [2.5, 3.5],
-            "dpi": 300,
-            "crop": "face_center",
-            "match_orientation": False,
-            "fit_background": "#ffffff",
-            "template": "",
-            "template_landscape": "",
-            "photo_area": [0, 0, 1, 1],
-            "text": {"enabled": False, "content": "{event} | {date}", "area": [0, 0.9, 1, 0.1],
-                     "size_pt": 9, "color": "#ffffff"},
-            "sheet": {"size_in": [6, 4], "layout": [2, 1], "gap_in": 0.3, "cut_marks": True},
-        },
-        "photo_4x6": {
-            "label": "Photo 4x6 in (1 per sheet)",
-            "price": 0,
-            "size_in": [4, 6],
-            "dpi": 300,
-            "crop": "face_center",
-            "match_orientation": True,
-            "fit_background": "#ffffff",
-            "template": "",
-            "template_landscape": "",
-            "photo_area": [0, 0, 1, 1],
-            "text": {"enabled": False, "content": "{event} | {date}", "area": [0, 0.92, 1, 0.08],
-                     "size_pt": 12, "color": "#ffffff"},
-            "sheet": {"size_in": [4, 6], "layout": [1, 1], "gap_in": 0.0, "cut_marks": False},
-        },
-    },
+    "active_product": "magnet_2_5x3_5_a4",
+    "products": DEFAULT_PRODUCTS,
     "adjust": {
         "preset": "none",  # none | indoor | outdoor | warm | vivid | bw
         "brightness": 1.0,
@@ -108,9 +109,10 @@ DEFAULTS: dict = {
         "backend": "auto",  # auto | windows | cups | folder (folder = save sheets only, no printing)
         "printers": [""],  # one or more printers; "" = system default printer
         "check_status": True,  # ask Windows if the printer is ready before each sheet
-        "copies": 1,  # magnets per photo in auto mode
+        "paper": "auto",  # auto = tell the printer the sheet size (A4, A3...), driver = use the driver's setting
+        "copies": 1,  # pieces per photo in auto mode
         "batch_wait_sec": 15,  # wait this long to fill a sheet, then print what we have
-        "scale": "fill",  # fill = edge to edge (borderless), fit = keep inside printable area
+        "scale": "fill",  # fill = actual size (recommended), fit = shrink into the printable area
     },
     "processing": {"workers": 3},
 }
@@ -120,10 +122,26 @@ PRESETS = ("none", "indoor", "outdoor", "warm", "vivid", "bw")
 
 
 def app_dir() -> Path:
-    """Folder that holds config.yaml, web/, templates/ (works for the PyInstaller exe too)."""
+    """Folder of the program itself (the .exe folder, or the source checkout)."""
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent.parent
+
+
+def data_dir() -> Path:
+    """Folder with config.yaml, events/, templates/ and the hot folder.
+
+    The installed app keeps its data in C:\\StallSync (or STALLSYNC_HOME), apart from
+    the program files, so updates never touch your photos or settings. Running from
+    source, the data lives next to the code."""
+    env = os.environ.get("STALLSYNC_HOME")
+    if env:
+        return Path(env)
+    if getattr(sys, "frozen", False):
+        if sys.platform == "win32":
+            return Path(os.environ.get("SystemDrive", "C:") + "/StallSync")
+        return Path.home() / "StallSync"
+    return app_dir()
 
 
 def resource_dir() -> Path:
@@ -147,33 +165,106 @@ class ConfigError(ValueError):
     pass
 
 
+def normalize_product(p: dict) -> dict:
+    """Fill missing keys and keep the sheet size in step with its preset."""
+    from .layout import SHEET_PRESETS
+
+    out = deep_merge(PRODUCT_BASE, p)
+    given = (p or {}).get("sheet") or {}
+    out["sheet"] = deep_merge(PRODUCT_BASE["sheet"], given)
+    sh = out["sheet"]
+    if "preset" not in given and "size_in" in given:  # a size without a preset name
+        size = sorted(float(v) for v in given["size_in"])
+        sh["preset"] = next((k for k, (w, h, _, _) in SHEET_PRESETS.items() if sorted([w, h]) == size), "Custom")
+    if sh.get("preset") in SHEET_PRESETS:
+        w, h, _, _ = SHEET_PRESETS[sh["preset"]]
+        sh["size_in"] = [w, h]
+    elif not sh.get("preset"):
+        sh["preset"] = "Custom"
+    lay = sh.get("layout")
+    if isinstance(lay, (list, tuple)) and len(lay) == 2:
+        sh["layout"] = [int(lay[0]), int(lay[1])]
+    else:
+        sh["layout"] = "auto"
+    return out
+
+
 def product_problems(p: dict) -> list[str]:
     """Return human readable problems with a product definition (empty = OK)."""
+    from .layout import layout_problems
+
     problems = []
     try:
         pw, ph = (float(x) for x in p["size_in"])
-        sw, sh = (float(x) for x in p["sheet"]["size_in"])
-        cols, rows = (int(x) for x in p["sheet"]["layout"])
-        gap = float(p["sheet"].get("gap_in", 0))
+        dpi = int(p.get("dpi", 300))
+        border = float(p.get("border_in", 0) or 0)
+        sw, sh = (float(x) for x in (p.get("sheet") or {}).get("size_in") or (1, 1))
+        margin = float((p.get("sheet") or {}).get("margin_in", 0) or 0)
+        gap = float((p.get("sheet") or {}).get("gap_in", 0) or 0)
     except Exception as e:  # noqa: BLE001
-        return [f"size_in / sheet settings are missing or wrong ({e})"]
-    if cols < 1 or rows < 1:
-        problems.append("sheet.layout must be at least [1, 1]")
-    need_w = cols * pw + (cols - 1) * gap
-    need_h = rows * ph + (rows - 1) * gap
-    if need_w > sw + 1e-6 or need_h > sh + 1e-6:
-        problems.append(
-            f"{cols}x{rows} pieces of {pw}x{ph} in need {need_w:.2f}x{need_h:.2f} in, "
-            f"but the sheet is only {sw}x{sh} in"
-        )
+        return [f"size or sheet settings are missing or wrong ({e})"]
+    if pw <= 0 or ph <= 0 or pw > 40 or ph > 40:
+        problems.append("piece width and height must be between 0 and 40 inches")
+    if sw <= 0 or sh <= 0 or sw > 60 or sh > 60:
+        problems.append("sheet width and height must be between 0 and 60 inches")
+    if not 72 <= dpi <= 1200:
+        problems.append("dpi must be between 72 and 1200")
+    if border < 0 or border * 2 >= min(pw, ph):
+        problems.append("the white border is too wide for this piece")
+    if margin < 0 or gap < 0:
+        problems.append("margin and gap cannot be negative")
     if p.get("crop", "center") not in CROP_MODES:
         problems.append(f"crop must be one of {', '.join(CROP_MODES)}")
+    if not problems:
+        problems += layout_problems(p)
     return problems
+
+
+def migrate(raw: dict) -> bool:
+    """Upgrade an older config.yaml in place. Returns True if something changed."""
+    from .layout import SHEET_PRESETS
+
+    changed = False
+    pr = raw.get("print") or {}
+    if "printer" in pr:  # Phase 1 had one "printer"; Phase 2+ has a list
+        if "printers" not in pr:
+            pr["printers"] = [pr.get("printer") or ""]
+        del pr["printer"]
+        changed = True
+    if int(raw.get("config_version", 1) or 1) < 3:
+        prods = raw.get("products")
+        if isinstance(prods, dict):
+            for p in prods.values():
+                if not isinstance(p, dict):
+                    continue
+                # plain white sheets: drop the sample navy/gold frame and its text
+                if "sample_frame" in str(p.get("template") or ""):
+                    p["template"] = ""
+                    p["photo_area"] = [0, 0, 1, 1]
+                    p.setdefault("text", {})["enabled"] = False
+                sh = p.setdefault("sheet", {})
+                if "preset" not in sh:
+                    size = [float(v) for v in (sh.get("size_in") or [4, 6])]
+                    name = "Custom"
+                    for k, (w, h, _, _) in SHEET_PRESETS.items():
+                        if sorted(size) == sorted([w, h]):
+                            name = k
+                            break
+                    sh["preset"] = name
+                    sh["orientation"] = "portrait" if size[0] <= size[1] else "landscape"
+                    sh.setdefault("margin_in", 0.0)
+                    sh.setdefault("rotate", False)  # keep the exact layout the operator chose
+                    sh.setdefault("label", False)
+            for k, v in DEFAULT_PRODUCTS.items():  # the new A4 products
+                prods.setdefault(k, copy.deepcopy(v))
+        raw["config_version"] = 3
+        changed = True
+    return changed
 
 
 class Config:
     def __init__(self, path: str | os.PathLike | None = None):
-        self.path = Path(path) if path else app_dir() / "config.yaml"
+        self.path = Path(path) if path else data_dir() / "config.yaml"
         self.lock = threading.RLock()
         self.data: dict = {}
         self.load()
@@ -184,24 +275,29 @@ class Config:
         if self.path.exists():
             with open(self.path, "r", encoding="utf-8") as f:
                 raw = yaml.safe_load(f) or {}
-        # Phase 1 configs had a single "printer"; Phase 2 has a list "printers"
-        pr = raw.get("print") or {}
-        if "printer" in pr:
-            if "printers" not in pr:
-                pr["printers"] = [pr.get("printer") or ""]
-            del pr["printer"]
+        existed = self.path.exists()
+        changed = migrate(raw) if existed else False
         with self.lock:
             merged = deep_merge(DEFAULTS, raw)
-            # each product gets the default product keys it is missing
-            base_product = DEFAULTS["products"]["photo_4x6"]
-            merged["products"] = {
-                pid: deep_merge(base_product, prod) for pid, prod in merged["products"].items()
-            }
+            merged["products"] = {pid: normalize_product(prod) for pid, prod in merged["products"].items()}
             self.data = merged
             self.validate()
+        if changed:
+            try:  # keep the old file, then write the upgraded one
+                import shutil
+
+                shutil.copy2(self.path, self.path.with_name(self.path.name + ".bak"))
+            except OSError:
+                pass
+            self.save()
+        elif not existed:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.save()
 
     def validate(self) -> None:
         d = self.data
+        if not d["products"]:
+            raise ConfigError("there must be at least one product")
         if d["active_product"] not in d["products"]:
             raise ConfigError(f"active_product '{d['active_product']}' is not in products")
         printers = d["print"].get("printers")
@@ -225,8 +321,8 @@ class Config:
         with self.lock:
             tmp = self.path.with_suffix(".yaml.tmp")
             with open(tmp, "w", encoding="utf-8") as f:
-                f.write("# StallSync settings. Edited by the dashboard Settings page too.\n")
-                f.write("# See README.md for what every option means.\n")
+                f.write("# StallSync settings. The dashboard edits this file too.\n")
+                f.write("# Every option is explained in config.example.yaml and README.md.\n")
                 yaml.safe_dump(self.data, f, sort_keys=False, allow_unicode=True)
             os.replace(tmp, self.path)
 
@@ -238,13 +334,40 @@ class Config:
             if "products" in changes:  # products merge per product, not wholesale
                 new["products"] = copy.deepcopy(old["products"])
                 for pid, prod in changes["products"].items():
-                    new["products"][pid] = deep_merge(old["products"].get(pid, {}), prod)
+                    merged = deep_merge(old["products"].get(pid, {}), prod)
+                    if "sheet" in (prod or {}):
+                        merged["sheet"] = deep_merge(old["products"].get(pid, {}).get("sheet", {}), prod["sheet"])
+                    new["products"][pid] = normalize_product(merged)
             self.data = new
             try:
                 self.validate()
             except ConfigError:
                 self.data = old
                 raise
+            self.save()
+
+    def set_product(self, pid: str, product: dict) -> None:
+        """Create or fully replace one product."""
+        product = {k: v for k, v in product.items() if k != "id"}
+        with self.lock:
+            old = copy.deepcopy(self.data)
+            self.data["products"][pid] = normalize_product(product)
+            try:
+                self.validate()
+            except ConfigError:
+                self.data = old
+                raise
+            self.save()
+
+    def delete_product(self, pid: str) -> None:
+        with self.lock:
+            if pid not in self.data["products"]:
+                raise ConfigError("no such product")
+            if len(self.data["products"]) == 1:
+                raise ConfigError("the last product cannot be deleted")
+            if pid == self.data["active_product"]:
+                raise ConfigError("choose another product first: this one is in use for new photos")
+            del self.data["products"][pid]
             self.save()
 
     # ---- helpers -----------------------------------------------------

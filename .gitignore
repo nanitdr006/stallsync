@@ -4,20 +4,20 @@ __pycache__/
 .venv/
 .pytest_cache/
 
-# Windows .exe build
+# Installer build output
 build/
 dist/
-*.spec
 
 # Event data (photos, sheets, database) stays on the laptop
 events/
 hotfolder/*
 !hotfolder/.keep
+ftp_incoming/
 
-*.zip
+# per-laptop files, created on first start and edited by the dashboard
+config.yaml
+config.yaml.bak
+.stallsync_secret
 *.log
 *.tmp
-
-# per-laptop files
-.stallsync_secret
-ftp_incoming/
+*.zip

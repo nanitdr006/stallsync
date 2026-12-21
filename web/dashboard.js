@@ -3,10 +3,12 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const clone = (o) => JSON.parse(JSON.stringify(o));
 
 const S = {
   photos: new Map(), cards: new Map(), jobs: new Map(), copies: {},
-  filter: "all", state: null, settings: null, queue: null, queueAt: 0, ws: null,
+  filter: "all", state: null, settings: null, queue: null, queueAt: 0, ws: null, page: "live",
+  presets: [], update: null,
 };
 
 async function api(path, opts = {}) {
@@ -23,17 +25,41 @@ async function api(path, opts = {}) {
 function ago(t) {
   if (!t) return "";
   const s = Math.max(0, Date.now() / 1000 - t);
-  if (s < 60) return `${Math.round(s)}s ago`;
+  if (s < 60) return "just now";
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
   return new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 const clock = (t) => (t ? new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
+const num = (v) => Number(v || 0).toLocaleString();
+const money = (v) => `${S.state?.report?.currency || ""}${Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+const compact = (v) => (v >= 1e7 ? (v / 1e7).toFixed(1) + " Cr" : v >= 1e5 ? (v / 1e5).toFixed(1) + " L" : v >= 1e4 ? (v / 1e3).toFixed(1) + "K" : num(v));
+const fmtIn = (v) => +(+v).toFixed(2);
+const SRC_KIND = { phone: "Phone", folder: "USB / folder", ftp: "Camera", upload: "Phone" };
+function srcName(src) {
+  const [kind, ...rest] = String(src || "unknown").split(":");
+  const name = rest.join(":").replace(/_/g, " ").trim();
+  return name ? { name, kind: SRC_KIND[kind] || kind } : { name: kind, kind: "" };
+}
+const srcText = (src) => { const s = srcName(src); return s.kind ? `${s.name} · ${s.kind}` : s.name; };
+const sizeText = (s) => (s ? `${fmtIn(s[0])} × ${fmtIn(s[1])} in` : "");
+
+const ICON = {
+  cam: '<svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  print: '<svg viewBox="0 0 24 24"><path d="M7 8V3h10v5M6 17H4v-7h16v7h-2M7 14h10v7H7z"/></svg>',
+  coin: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 8h6M9 11h6M13 8c2 0 2 6-3 6l4 4"/></svg>',
+  sheet: '<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M9 7h2v2H9zM13 7h2v2h-2zM9 12h2v2H9zM13 12h2v2h-2z"/></svg>',
+  bolt: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>',
+  phone: '<svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>',
+};
+const kpi = (g, icon, label, value, sub = "") =>
+  `<div class="kpi"><div class="ico ${g}">${ICON[icon]}</div><div><label>${esc(label)}</label><b>${value}</b>${sub ? `<small>${sub}</small>` : ""}</div></div>`;
 
 /* ---------- sound ---------- */
 let audio;
 document.addEventListener("pointerdown", () => { if (!audio) try { audio = new AudioContext(); } catch (e) {} }, { once: true });
 function beep(freq = 880, ms = 120, times = 1) {
-  if (!audio) return;
+  if (!audio || S.settings?.config?.ui?.sound === false) return;
   for (let i = 0; i < times; i++) {
     const o = audio.createOscillator(), g = audio.createGain();
     o.frequency.value = freq; o.connect(g); g.connect(audio.destination);
@@ -42,65 +68,79 @@ function beep(freq = 880, ms = 120, times = 1) {
     o.start(t); o.stop(t + ms / 1000);
   }
 }
-
 function toast(message, level = "error") {
   const el = document.createElement("div");
-  el.className = "alert " + (level === "error" ? "" : "info");
-  el.textContent = message;
+  el.className = "toast " + (level === "error" ? "" : "info");
+  el.innerHTML = `<b>${level === "error" ? "!" : "✓"}</b><span>${esc(message)}</span>`;
+  el.onclick = () => el.remove();
   $("#alerts").prepend(el);
   setTimeout(() => el.remove(), level === "error" ? 12000 : 4000);
   if (level === "error") beep(330, 250, 3);
 }
 
-/* ---------- products / aspect ---------- */
-function activeProduct() {
-  const c = S.settings?.config;
-  return c ? { id: c.active_product, ...c.products[c.active_product] } : null;
+/* ---------- theme & navigation ---------- */
+function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.setItem("ss-theme", t); if (S.page === "sales") renderSalesPage(); }
+$("#themeBtn").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+
+function go(page, anchor) {
+  if (S.page === "products" && page !== "products" && E.dirty && !confirm("You have unsaved product changes. Leave without saving?")) return;
+  S.page = page;
+  $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
+  $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + page));
+  if (location.hash !== "#" + page) history.replaceState(null, "", "#" + page);
+  const r = { products: openProducts, sales: renderSalesPage, events: openEvents, devices: renderDevicesPage, settings: openSettings, queue: renderQueuePage }[page];
+  if (r) Promise.resolve(r()).then(() => {
+    if (anchor) { const el = $("#" + anchor); el?.scrollIntoView({ behavior: "smooth", block: "center" }); el?.classList.add("flash"); setTimeout(() => el?.classList.remove("flash"), 1500); }
+  }).catch((e) => toast(e.message));
+  window.scrollTo({ top: 0 });
 }
-function productAspect(p) { return p ? p.size_in[0] / p.size_in[1] : 2 / 3; }
-function productOf(photo) { const c = S.settings?.config; return c ? c.products[photo.product] || activeProduct() : null; }
-const shortSize = (prod) => (prod?.size_in ? prod.size_in.map((v) => +v).join("×") : "");
+$("#nav").onclick = (e) => { const a = e.target.closest("a[data-page]"); if (a) go(a.dataset.page); };
+document.addEventListener("click", (e) => { const a = e.target.closest("[data-goto]"); if (a) { e.preventDefault(); go(a.dataset.goto, a.dataset.anchor); } });
+$("#eventPill").onclick = () => go("events");
+$("#lockBtn").onclick = async () => { await fetch("/logout", { method: "POST" }); location.href = "/login"; };
+
+/* ---------- products helpers ---------- */
+function products() { return S.settings?.config?.products || {}; }
+function activeProduct() { const c = S.settings?.config; return c ? { id: c.active_product, ...c.products[c.active_product] } : null; }
+function productOf(photo) { return products()[photo.product] || activeProduct(); }
+function productAspect(p) {
+  if (!p) return 2 / 3;
+  const b = +p.border_in || 0;
+  return Math.max(0.1, p.size_in[0] - 2 * b) / Math.max(0.1, p.size_in[1] - 2 * b);
+}
+const shortSize = (prod) => (prod?.size_in ? prod.size_in.map((v) => fmtIn(v)).join("×") : "");
 function productSelect(p) {
-  const prods = S.settings?.config?.products || {};
+  const prods = products();
   if (Object.keys(prods).length < 2) return "";
   const locked = p.status === "queued" || p.status === "processing" || p.status === "received";
   return `<select data-act="product" title="Print this photo as…" ${locked ? "disabled" : ""}>` +
-    Object.entries(prods).map(([k, v]) => `<option value="${esc(k)}" ${k === p.product ? "selected" : ""}>${esc(shortSize(v))} ${/magnet/i.test(k + (v.label || "")) ? "magnet" : "print"}</option>`).join("") +
-    "</select>";
+    Object.entries(prods).map(([k, v]) => `<option value="${esc(k)}" ${k === p.product ? "selected" : ""}>${esc(v.label || k)}</option>`).join("") + "</select>";
 }
 
 /* ---------- photo grid ---------- */
-const STATUS_LABEL = { received: "Received", processing: "Processing", ready: "Waiting", queued: "In queue", printed: "Printed", rejected: "Rejected", error: "Problem" };
-
+const STATUS_LABEL = { received: "Received", processing: "Making…", ready: "Waiting", queued: "In queue", printed: "Printed", rejected: "Rejected", error: "Problem" };
 function cardHTML(p) {
   const busy = p.status === "received" || p.status === "processing" || !p.thumb_path;
   const copies = S.copies[p.id] || 1;
   const img = busy ? '<div class="spinner"></div>' : `<img loading="lazy" src="/media/thumb/${p.id}?v=${p._v || 0}" alt="">`;
   const canPrint = !!p.processed_path && p.status !== "rejected";
   const rejectBtn = p.status === "rejected"
-    ? `<button data-act="restore" title="Bring back">Undo</button>`
+    ? `<button class="soft" data-act="restore" title="Bring back">Undo</button>`
     : `<button class="danger" data-act="reject" title="Do not print">✕</button>`;
   return `
     <div class="img" data-act="view">${img}<span class="badge ${p.status}">${STATUS_LABEL[p.status] || p.status}</span>
       ${p.prints ? `<span class="prints">×${p.prints} printed</span>` : ""}</div>
-    <div class="meta"><span><b>#${p.id}</b> ${esc(p.source || "")}</span><span title="${clock(p.created)}">${clock(p.created)}</span></div>
+    <div class="meta"><span class="src"><b>#${p.id}</b> ${esc(srcName(p.source).name)}</span><span title="${clock(p.created)}">${ago(p.created)}</span></div>
     ${p.error ? `<div class="err">${esc(p.error)}</div>` : ""}
     <div class="actions">
-      <span class="stepper" title="How many magnets"><button data-act="minus">−</button><span>${copies}</span><button data-act="plus">+</button></span>
+      <span class="stepper" title="How many pieces"><button data-act="minus">−</button><span>${copies}</span><button data-act="plus">+</button></span>
       <button class="primary print" data-act="print" ${canPrint ? "" : "disabled"}>Print</button>
     </div>
-    <div class="actions">
-      ${productSelect(p)}
-      <button class="crop" data-act="crop" title="Adjust crop" ${p.orig_path ? "" : "disabled"}>Crop</button>
-      ${rejectBtn}
+    <div class="actions">${productSelect(p)}
+      <button class="soft crop" data-act="crop" title="Adjust crop" ${p.orig_path ? "" : "disabled"}>Crop</button>${rejectBtn}
     </div>`;
 }
-
-function matchesFilter(p) {
-  if (S.filter === "all") return true;
-  return p.status === S.filter;
-}
-
+const matchesFilter = (p) => S.filter === "all" || p.status === S.filter;
 function upsertPhoto(p, isLive = false) {
   const old = S.photos.get(p.id);
   p._v = (old?._v || 0) + (isLive ? 1 : 0);
@@ -108,38 +148,34 @@ function upsertPhoto(p, isLive = false) {
   let el = S.cards.get(p.id);
   if (!el) {
     el = document.createElement("div");
-    el.className = "card";
-    el.dataset.id = p.id;
+    el.className = "card"; el.dataset.id = p.id;
     S.cards.set(p.id, el);
     const grid = $("#grid");
-    // newest first
     const after = [...S.cards.keys()].filter((id) => id > p.id).sort((a, b) => a - b)[0];
-    const next = after ? S.cards.get(after)?.nextSibling : grid.firstChild;
-    if (after) grid.insertBefore(el, next); else grid.prepend(el);
+    if (after) grid.insertBefore(el, S.cards.get(after)?.nextSibling || null); else grid.prepend(el);
   }
   el.innerHTML = cardHTML(p);
   el.classList.toggle("attention", p.status === "ready" && S.state?.mode === "approve");
   el.hidden = !matchesFilter(p);
-  const a = productAspect(productOf(p));
-  $(".img", el).style.aspectRatio = a > 1 ? `${a}` : `${a}`;
-  if (isLive && !old && S.state?.mode === "approve") beep(988, 90, 1);
-  if (isLive && old && old.status !== "ready" && p.status === "ready" && S.state?.mode === "approve") beep(988, 90, 2);
+  $(".img", el).style.aspectRatio = `${productAspect(productOf(p))}`;
+  if (isLive && S.state?.mode === "approve" && ((!old) || (old.status !== "ready" && p.status === "ready"))) beep(988, 90, old ? 2 : 1);
   updateCounts();
 }
-
 function updateCounts() {
   const counts = { all: 0, ready: 0, queued: 0, printed: 0, rejected: 0, error: 0 };
   for (const p of S.photos.values()) { counts.all++; if (counts[p.status] !== undefined) counts[p.status]++; }
-  for (const b of $$("#tabs button")) $(".count", b).textContent = counts[b.dataset.f] ? ` ${counts[b.dataset.f]}` : "";
+  for (const b of $$("#tabs button")) $(".count", b).textContent = counts[b.dataset.f] ? counts[b.dataset.f] : "";
   $("#empty").hidden = counts.all > 0;
+  $("#navReady").textContent = S.state?.mode === "approve" && counts.ready ? counts.ready : "";
 }
-
 $("#tabs").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
   S.filter = b.dataset.f;
   $$("#tabs button").forEach((x) => x.classList.toggle("on", x === b));
   for (const [id, el] of S.cards) el.hidden = !matchesFilter(S.photos.get(id));
 });
+$("#cardSize").oninput = (e) => { $("#grid").style.setProperty("--card", e.target.value + "px"); localStorage.setItem("ss-card", e.target.value); };
+if (localStorage.getItem("ss-card")) { $("#cardSize").value = localStorage.getItem("ss-card"); $("#grid").style.setProperty("--card", $("#cardSize").value + "px"); }
 
 $("#grid").addEventListener("change", async (e) => {
   const t = e.target.closest('select[data-act="product"]'); if (!t) return;
@@ -154,11 +190,11 @@ $("#grid").addEventListener("click", async (e) => {
   const act = t.dataset.act;
   try {
     if (act === "plus" || act === "minus") {
-      S.copies[id] = Math.max(1, Math.min(20, (S.copies[id] || 1) + (act === "plus" ? 1 : -1)));
+      S.copies[id] = Math.max(1, Math.min(50, (S.copies[id] || 1) + (act === "plus" ? 1 : -1)));
       $(".stepper span", card).textContent = S.copies[id];
     } else if (act === "print") {
       await api(`/api/photos/${id}/print`, { json: { copies: S.copies[id] || 1 } });
-      toast(`Photo #${id} sent to the print queue (${S.copies[id] || 1}×)`, "info");
+      toast(`Photo #${id} sent to print (${S.copies[id] || 1}×)`, "info");
     } else if (act === "reject") await api(`/api/photos/${id}/reject`, { json: {} });
     else if (act === "restore") await api(`/api/photos/${id}/restore`, { json: {} });
     else if (act === "crop") openCrop(p);
@@ -166,124 +202,110 @@ $("#grid").addEventListener("click", async (e) => {
   } catch (err) { toast(err.message); }
 });
 
-/* ---------- viewer ---------- */
+/* ---------- viewer & modals ---------- */
 function view(src) { const m = $("#viewer"); $("img", m).src = src; m.classList.add("open"); }
 $("#viewer").addEventListener("click", () => $("#viewer").classList.remove("open"));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") $$(".modal.open").forEach((m) => m.classList.remove("open")); });
 $$("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest(".modal").classList.remove("open")));
 
-/* ---------- header / queue ---------- */
+/* ---------- header, KPIs, queue ---------- */
 function renderHeader() {
   const st = S.state; if (!st) return;
   $("#eventName").textContent = st.event?.name || "";
+  $("#version").textContent = "v" + st.version;
   $$("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === st.mode));
   const sel = $("#productSel");
-  sel.innerHTML = Object.entries(st.products).map(([k, v]) => `<option value="${esc(k)}" ${k === st.active_product ? "selected" : ""}>${esc(v.label)}</option>`).join("");
+  const html = Object.entries(st.products).map(([k, v]) => `<option value="${esc(k)}" ${k === st.active_product ? "selected" : ""}>${esc(v.label)}</option>`).join("");
+  if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+  sel.value = st.active_product;
   $("#lockBtn").hidden = !st.pin;
+  renderUpdate(st.update);
 }
-
+function renderLiveKpis() {
+  const st = S.state; if (!st) return;
+  const s = st.stats, r = st.report;
+  const waiting = [...S.photos.values()].filter((p) => p.status === "ready").length;
+  const sec = (v) => (v ? `${v.toFixed(1)} s` : "–");
+  $("#liveKpis").innerHTML =
+    kpi("g1", "cam", "Photos received", num(s.received), `${num(st.devices?.length || 0)} phone(s) / camera(s)`) +
+    kpi("g2", "clock", st.mode === "approve" ? "Waiting for you" : "Waiting to print", num(waiting + (st.queue?.buckets || []).reduce((n, b) => n + b.pending, 0)), `arrive → ready ${sec(s.avg_process_sec)}`) +
+    kpi("g3", "print", "Pieces printed", num(r.pieces), `${num(r.sheets)} sheet(s) · arrive → printed ${sec(s.avg_to_print_sec)}`) +
+    kpi("g4", "coin", "Amount", esc(money(r.amount)), r.products.some((p) => p.price) ? "" : "Set prices in Products");
+}
+function fillHTML(q, gone) {
+  return (q.buckets || []).map((b) => {
+    const left = b.seconds_left == null ? null : Math.max(0, b.seconds_left - gone);
+    const pct = b.slots ? Math.min(100, (100 * b.pending) / b.slots) : 0;
+    return `<div class="fill"><span class="name">${esc(b.label)}</span><span class="bar"><i style="width:${pct}%"></i></span>
+      <span class="nums">${b.pending} / ${b.slots}${q.paused || left == null ? "" : ` <span class="muted">· prints in ${Math.ceil(left)}s</span>`}</span></div>`;
+  }).join("");
+}
 function renderQueue(q) {
   if (q) { S.queue = q; S.queueAt = Date.now(); }
   q = S.queue; if (!q) return;
   const gone = (Date.now() - S.queueAt) / 1000;
-  const parts = (q.buckets || []).map((b) => {
-    const left = b.seconds_left == null ? null : Math.max(0, b.seconds_left - gone);
-    const label = b.size_in ? b.size_in.map((v) => +v).join("×") : b.label;
-    return `${esc(label)} <b>${b.pending}/${b.slots}</b>${q.paused || left == null ? "" : ` <span class="muted">· ${Math.ceil(left)}s</span>`}`;
-  });
-  if (q.jobs_waiting) parts.push(`<span class="muted">${q.jobs_waiting} sheet(s) waiting</span>`);
-  $("#qFill").innerHTML = parts.length ? parts.join(" &nbsp;|&nbsp; ") : '<span class="muted">No sheet filling</span>';
+  const html = fillHTML(q, gone);
+  $("#fillBars").innerHTML = html;
+  if (S.page === "queue") $("#fillBars2").innerHTML = html;
   $("#flushBtn").disabled = !(q.buckets || []).length;
   $("#pauseBtn").textContent = q.paused ? "Resume" : "Pause";
   $("#pauseBanner").hidden = !q.paused;
   $("#pauseReason").textContent = q.pause_reason || "Printing paused";
-  if (q) renderPrinters(q);
+  $("#navQueue").textContent = q.jobs_waiting ? q.jobs_waiting : "";
+  renderPrinters(q);
 }
+function printerClass(q, p) { return q.backend === "folder" ? "warn" : p.paused || !p.ok ? "bad" : "ok"; }
 function renderPrinters(q) {
-  const key = JSON.stringify([q.printers, q.backend]);
+  const key = JSON.stringify([q.printers, q.backend, q.jobs_waiting, S.page]);
   if (key === S.printersKey) return;
   S.printersKey = key;
   $("#printerChips").innerHTML = (q.printers || []).map((p, i) => {
-    const cls = q.backend === "folder" ? "warn" : p.paused || !p.ok ? "bad" : "ok";
     const what = p.paused ? `Paused: ${p.reason}` : p.text || p.label;
     return `<span class="chip ${p.paused ? "paused" : ""}" data-i="${i}" title="${esc(what)}\nClick to ${p.paused ? "resume" : "pause"} this printer">` +
-      `<span class="dot ${cls}"></span>${esc(p.label)}${p.busy_job ? ` <span class="busy">printing sheet ${p.busy_job}</span>` : ""}` +
-      `${p.paused ? ' <b style="color:#ffb3b8">PAUSED</b>' : ""}</span>`;
-  }).join("");
-  if (q.backend === "folder") $("#printerChips").insertAdjacentHTML("beforeend", '<span class="chip" title="print.backend is folder, or pywin32 is missing"><span class="dot warn"></span>Save-only (no printing)</span>');
+      `<span class="dot ${printerClass(q, p)}"></span>${esc(p.label)}${p.busy_job ? ` <span class="busy">sheet ${p.busy_job}</span>` : ""}${p.paused ? " · PAUSED" : ""}</span>`;
+  }).join("") + (q.backend === "folder" ? '<span class="chip" title="print.backend is folder, or pywin32 is missing"><span class="dot warn"></span>Save-only</span>' : "");
+  if (S.page === "queue") renderQueuePage();
 }
-$("#printerChips").addEventListener("click", async (e) => {
-  const chip = e.target.closest("[data-i]"); if (!chip) return;
-  const p = S.queue.printers[+chip.dataset.i];
-  try { renderQueue(await api(`/api/printer/${p.paused ? "resume" : "pause"}`, { json: { name: p.name } })); }
-  catch (err) { toast(err.message); }
-});
-$("#lockBtn").onclick = async () => { await fetch("/logout", { method: "POST" }); location.href = "/login"; };
+async function togglePrinter(p) {
+  try { renderQueue(await api(`/api/printer/${p.paused ? "resume" : "pause"}`, { json: { name: p.name } })); } catch (err) { toast(err.message); }
+}
+$("#printerChips").addEventListener("click", (e) => { const c = e.target.closest("[data-i]"); if (c) togglePrinter(S.queue.printers[+c.dataset.i]); });
 setInterval(() => renderQueue(), 500);
-
 $("#flushBtn").onclick = () => api("/api/queue/flush", { json: {} }).then(renderQueue).catch((e) => toast(e.message));
 $("#pauseBtn").onclick = () => api(`/api/queue/${S.queue?.paused ? "resume" : "pause"}`, { json: {} }).then(renderQueue).catch((e) => toast(e.message));
 $("#resumeBtn").onclick = () => api("/api/queue/resume", { json: {} }).then(renderQueue).catch((e) => toast(e.message));
-$("#modeSeg").onclick = (e) => {
-  const b = e.target.closest("button"); if (!b) return;
-  saveSettings({ print: { mode: b.dataset.mode } }, `Mode: ${b.textContent}`);
-};
-$("#productSel").onchange = (e) => saveSettings({ active_product: e.target.value }, "Product changed. New photos use it.");
+$("#modeSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) saveSettings({ print: { mode: b.dataset.mode } }, `Mode: ${b.textContent}`); };
+$("#productSel").onchange = (e) => saveSettings({ active_product: e.target.value }, "New photos will be made as " + e.target.selectedOptions[0].textContent);
 
-/* ---------- sidebar ---------- */
-function renderSidebar() {
-  const st = S.state; if (!st) return;
-  $("#qrUpload").src = "/qr/upload.png?" + Date.now();
-  $("#uploadUrl").textContent = st.urls.upload; $("#uploadUrl").href = st.urls.upload;
-  const port = location.port || 80;
-  $("#otherIps").textContent = st.urls.ips.length > 1 ? "Other addresses: " + st.urls.ips.slice(1).map((i) => `${i}:${port}`).join(", ") : "";
-  $("#wifiQrBox").hidden = !st.wifi;
-  if (st.wifi) { $("#qrWifi").src = "/qr/wifi.png?" + Date.now(); $("#wifiName").textContent = S.settings?.config.network.wifi_ssid || ""; }
-  const ip = st.urls.ips[0];
-  let html = "";
-  for (const f of st.hot_folders) html += `<div>USB tether folder</div><div><code>${esc(f)}</code></div>`;
-  if (st.ftp.enabled) html += `<div>Camera FTP</div><div>server <b>${esc(ip)}</b> port <b>${st.ftp.port}</b><br>users: ${st.ftp.users.map(esc).join(", ")}</div>`;
-  $("#sources").innerHTML = html || '<span class="muted">No sources enabled</span>';
-  renderDevices(st.devices); renderStats(st.stats); renderSales(st.report);
-}
-
-function renderDevices(devs) {
-  if (!devs?.length) return;
-  $("#devices").innerHTML = devs.map((d) => {
-    const fresh = Date.now() / 1000 - d.last_seen < 300;
-    return `<div class="row"><span class="dot ${fresh ? "ok" : ""}"></span><span class="grow">${esc(d.source)}</span><span class="muted small">${d.count} · ${ago(d.last_seen)}</span></div>`;
+/* ---------- print queue page ---------- */
+function renderQueuePage() {
+  const q = S.queue; if (!q) return;
+  $("#printerCards").innerHTML = (q.printers || []).map((p, i) => {
+    const cls = printerClass(q, p);
+    const status = q.backend === "folder" ? "Save-only: sheets are saved, not printed" : p.paused ? `Paused: ${p.reason || ""}` : p.busy_job ? `Printing sheet ${p.busy_job}` : p.ok ? "Ready" : p.text || "Problem";
+    return `<div class="pcard ${cls}"><div class="top">${ICON.print}<div class="grow"><b>${esc(p.label)}</b><div class="muted small">${esc(p.name || "Windows default printer")}</div></div></div>
+      <span class="status-pill ${cls}">${cls === "ok" ? "●" : "▲"} ${esc(status)}</span>
+      <div class="muted small">${num((S.state?.report?.printers || []).find((x) => x.printer === (p.name || p.label) || x.printer === p.label)?.sheets || 0)} sheet(s) printed this event</div>
+      <button class="${p.paused ? "primary" : "soft"}" data-pi="${i}">${p.paused ? "Resume this printer" : "Pause this printer"}</button></div>`;
   }).join("");
+  $("#fillBars2").innerHTML = fillHTML(q, (Date.now() - S.queueAt) / 1000);
+  const wait = S.settings?.config?.print?.batch_wait_sec;
+  $("#batchInfo").textContent = wait != null ? `A sheet prints when it is full, or ${wait}s after its first photo.` : "";
+  renderJobs();
 }
-
-function renderSales(r) {
-  if (!r) return;
-  const money = (v) => `${esc(r.currency || "")}${Number(v || 0).toLocaleString()}`;
-  $("#sales").innerHTML = `
-    <div class="stat"><b>${r.pieces}</b><span>pieces printed</span></div>
-    <div class="stat"><b>${money(r.amount)}</b><span>amount</span></div>`;
-  $("#salesProducts").innerHTML = r.products.map((p) =>
-    `<div class="row"><span class="grow">${esc(p.label)}</span><span class="muted">${p.pieces} × ${money(p.price)}</span><b>${money(p.amount)}</b></div>`).join("")
-    + (r.products.length && !r.products.some((p) => p.price) ? '<div class="hint">Set prices in Settings → Product to see amounts.</div>' : "");
-}
-function renderStats(s) {
-  if (!s) return;
-  const sec = (v) => (v ? `${v.toFixed(1)}s` : "–");
-  $("#stats").innerHTML = `
-    <div class="stat"><b>${s.received}</b><span>photos received</span></div>
-    <div class="stat"><b>${s.sheets}</b><span>sheets printed</span></div>
-    <div class="stat"><b>${sec(s.avg_process_sec)}</b><span>avg arrive → ready</span></div>
-    <div class="stat"><b>${sec(s.avg_to_print_sec)}</b><span>avg arrive → printed</span></div>`;
-}
-
+$("#printerCards").onclick = (e) => { const b = e.target.closest("[data-pi]"); if (b) togglePrinter(S.queue.printers[+b.dataset.pi]); };
 function renderJobs() {
-  const jobs = [...S.jobs.values()].sort((a, b) => b.id - a.id).slice(0, 12);
+  const jobs = [...S.jobs.values()].sort((a, b) => b.id - a.id).slice(0, 30);
   if (!jobs.length) return;
-  const label = { pending: "Waiting", printing: "Printing…", done: "Printed", error: "FAILED", cancelled: "Cancelled" };
+  const label = { pending: "Waiting", printing: "Printing…", done: "Printed", error: "Failed", cancelled: "Cancelled" };
+  const cls = { done: "ok", error: "bad", pending: "warn", printing: "warn", cancelled: "" };
   $("#jobs").innerHTML = jobs.map((j) => `
-    <div class="row job" data-id="${j.id}">
-      ${j.sheet_path ? `<img src="/media/sheet/${j.id}" data-act="view" alt="">` : '<span style="width:44px"></span>'}
-      <span class="grow"><b>Sheet ${j.id}</b> · ${j.photo_ids.length} pcs<br><span class="small ${j.status === "error" ? "problem" : "muted"}">${label[j.status] || j.status} ${j.status === "error" ? esc(j.error || "") : clock(j.finished || j.created)}</span></span>
-      ${j.status === "error" ? `<button data-act="retry" class="primary">Retry</button><button data-act="cancel">Cancel</button>` : ""}
+    <div class="job" data-id="${j.id}">
+      ${j.sheet_path ? `<img src="/media/sheet/${j.id}" data-act="view" alt="">` : '<span style="width:54px"></span>'}
+      <span class="grow"><b>Sheet ${j.id}</b> <span class="muted">· ${j.photo_ids.length} piece(s) · ${esc(products()[j.product]?.label || j.product || "")}</span><br>
+        <span class="small ${j.status === "error" ? "problem" : "muted"}">${j.status === "error" ? esc(j.error || "") : clock(j.finished || j.created)}${j.printer ? " · " + esc(j.printer) : ""}</span></span>
+      <span class="status-pill ${cls[j.status] || ""}">${label[j.status] || j.status}</span>
+      ${j.status === "error" ? '<button data-act="retry" class="primary">Retry</button>' : ""}${j.status === "error" || j.status === "pending" ? '<button data-act="cancel" class="soft">Cancel</button>' : ""}
     </div>`).join("");
 }
 $("#jobs").addEventListener("click", async (e) => {
@@ -296,12 +318,12 @@ $("#jobs").addEventListener("click", async (e) => {
 /* ---------- crop editor ---------- */
 const C = { p: null, cx: 0.5, cy: 0.5, z: 1, aspect: 1 };
 function cropAspectFor(imgW, imgH) {
-  const pr = activeProduct(); if (!pr) return 1;
-  const prod = S.settings.config.products[C.p.product] || pr;
+  const prod = products()[C.p.product] || activeProduct(); if (!prod) return 1;
   let [pw, ph] = prod.size_in;
   if (prod.match_orientation && pw !== ph && (imgW > imgH) !== (pw > ph) && (!prod.template || prod.template_landscape)) [pw, ph] = [ph, pw];
+  const b = +prod.border_in || 0;
   const [, , aw, ah] = prod.photo_area || [0, 0, 1, 1];
-  return (pw * aw) / (ph * ah);
+  return ((pw - 2 * b) * aw) / ((ph - 2 * b) * ah);
 }
 function openCrop(p) {
   C.p = p;
@@ -309,22 +331,15 @@ function openCrop(p) {
   const img = $("#cropImg");
   img.onload = () => {
     C.aspect = cropAspectFor(img.naturalWidth, img.naturalHeight);
-    const [mw, mh] = maxBox();
-    if (p.crop) {
-      const [x, y, w, h] = p.crop;
-      C.z = Math.min(1, (w * img.clientWidth) / mw || 1);
-      C.cx = x + w / 2; C.cy = y + h / 2;
-    } else { C.z = 1; C.cx = 0.5; C.cy = 0.5; }
-    $("#cropZoom").value = C.z;
-    drawBox();
+    const [mw] = maxBox();
+    if (p.crop) { const [x, y, w, h] = p.crop; C.z = Math.min(1, (w * img.clientWidth) / mw || 1); C.cx = x + w / 2; C.cy = y + h / 2; }
+    else { C.z = 1; C.cx = 0.5; C.cy = 0.5; }
+    $("#cropZoom").value = C.z; drawBox();
   };
   img.src = `/media/preview/${p.id}`;
   $("#cropModal").classList.add("open");
 }
-function maxBox() {
-  const img = $("#cropImg"); const W = img.clientWidth, H = img.clientHeight;
-  return W / H > C.aspect ? [H * C.aspect, H] : [W, W / C.aspect];
-}
+function maxBox() { const img = $("#cropImg"); const W = img.clientWidth, H = img.clientHeight; return W / H > C.aspect ? [H * C.aspect, H] : [W, W / C.aspect]; }
 function boxRect() {
   const img = $("#cropImg"); const W = img.clientWidth, H = img.clientHeight;
   const [mw, mh] = maxBox(); const bw = mw * C.z, bh = mh * C.z;
@@ -333,23 +348,14 @@ function boxRect() {
   C.cx = (x + bw / 2) / W; C.cy = (y + bh / 2) / H;
   return { x, y, bw, bh, W, H };
 }
-function drawBox() {
-  const r = boxRect(); const b = $("#cropBox");
-  Object.assign(b.style, { left: r.x + "px", top: r.y + "px", width: r.bw + "px", height: r.bh + "px" });
-}
+function drawBox() { const r = boxRect(); Object.assign($("#cropBox").style, { left: r.x + "px", top: r.y + "px", width: r.bw + "px", height: r.bh + "px" }); }
 $("#cropZoom").oninput = (e) => { C.z = +e.target.value; drawBox(); };
 (() => {
-  let drag = null;
-  const box = $("#cropBox");
+  let drag = null; const box = $("#cropBox");
   box.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, cx: C.cx, cy: C.cy }; box.setPointerCapture(e.pointerId); });
-  box.addEventListener("pointermove", (e) => {
-    if (!drag) return; const img = $("#cropImg");
-    C.cx = drag.cx + (e.clientX - drag.x) / img.clientWidth; C.cy = drag.cy + (e.clientY - drag.y) / img.clientHeight; drawBox();
-  });
+  box.addEventListener("pointermove", (e) => { if (!drag) return; const img = $("#cropImg"); C.cx = drag.cx + (e.clientX - drag.x) / img.clientWidth; C.cy = drag.cy + (e.clientY - drag.y) / img.clientHeight; drawBox(); });
   box.addEventListener("pointerup", () => (drag = null));
-  $("#cropWrap").addEventListener("wheel", (e) => {
-    e.preventDefault(); C.z = Math.max(0.15, Math.min(1, C.z * (e.deltaY > 0 ? 1.05 : 0.95))); $("#cropZoom").value = C.z; drawBox();
-  }, { passive: false });
+  $("#cropWrap").addEventListener("wheel", (e) => { e.preventDefault(); C.z = Math.max(0.15, Math.min(1, C.z * (e.deltaY > 0 ? 1.05 : 0.95))); $("#cropZoom").value = C.z; drawBox(); }, { passive: false });
 })();
 async function saveCrop(crop, print) {
   try {
@@ -358,162 +364,454 @@ async function saveCrop(crop, print) {
     toast(print ? `Photo #${C.p.id} re-cropped and sent to print` : `Photo #${C.p.id} re-cropped`, "info");
   } catch (err) { toast(err.message); }
 }
-function currentCrop() { const r = boxRect(); return [r.x / r.W, r.y / r.H, r.bw / r.W, r.bh / r.H]; }
+const currentCrop = () => { const r = boxRect(); return [r.x / r.W, r.y / r.H, r.bw / r.W, r.bh / r.H]; };
 $("#cropSave").onclick = () => saveCrop(currentCrop(), false);
 $("#cropPrint").onclick = () => saveCrop(currentCrop(), true);
 $("#cropAuto").onclick = () => saveCrop(null, false);
 
-/* ---------- settings ---------- */
-async function saveSettings(changes, okMsg) {
-  try {
-    S.settings = await api("/api/settings", { json: changes });
-    await refreshState();
-    if (okMsg) toast(okMsg, "info");
-    return true;
-  } catch (err) { toast(err.message); return false; }
+/* ======================= Products & sheets ======================= */
+const UNITS = { in: 1, mm: 25.4, cm: 2.54 };
+const QUICK = [[2, 2], [2.5, 2.5], [2, 3], [2.5, 3.5], [3, 3], [3.5, 3.5], [3, 4], [4, 6]];
+const E = { pid: null, p: null, isNew: false, dirty: false, unit: localStorage.getItem("ss-unit") || "in", timer: 0, layouts: {} };
+const toU = (inch) => { const v = inch * UNITS[E.unit]; return E.unit === "mm" ? +v.toFixed(1) : +v.toFixed(2); };
+const fromU = (v) => (parseFloat(v) || 0) / UNITS[E.unit];
+
+function sheetSVG(lay, { mini = false } = {}) {
+  if (!lay) return "";
+  const [W, H] = lay.sheet_in; const [pw, ph] = lay.piece_in;
+  const pad = mini ? 0.2 : Math.max(W, H) * 0.04;
+  const cells = lay.cells.map(([x, y], i) =>
+    `<rect x="${x}" y="${y}" width="${pw}" height="${ph}" rx="${Math.min(pw, ph) * 0.06}" fill="url(#pg)" opacity="${0.78 + 0.22 * ((i * 7) % 5) / 4}"/>`).join("");
+  const marg = !mini && lay.margin_in ? `<rect x="${lay.margin_in}" y="${lay.margin_in}" width="${W - 2 * lay.margin_in}" height="${H - 2 * lay.margin_in}" fill="none" stroke="#b9bdd3" stroke-width="${W / 400}" stroke-dasharray="${W / 80} ${W / 120}"/>` : "";
+  return `<svg ${mini ? 'class="mini"' : ""} viewBox="${-pad} ${-pad} ${W + 2 * pad} ${H + 2 * pad}" preserveAspectRatio="xMidYMid meet">
+    <defs><linearGradient id="pg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7b5cff"/><stop offset=".6" stop-color="#b444e8"/><stop offset="1" stop-color="#ff5c8a"/></linearGradient></defs>
+    <rect x="0" y="0" width="${W}" height="${H}" fill="#fff" stroke="#d6d9e6" stroke-width="${W / 300}"/>${marg}${cells}</svg>`;
 }
 
-async function openSettings() {
+async function openProducts() {
   S.settings = await api("/api/settings");
-  const c = S.settings.config; const pid = c.active_product; const p = c.products[pid];
+  if (!S.presets.length) S.presets = (await api("/api/sheets")).presets;
+  $("#p_preset").innerHTML = S.presets.map((s) => `<option value="${esc(s.name)}">${esc(s.name)} — ${fmtIn(s.w)} × ${fmtIn(s.h)} in (${esc(s.mm)})</option>`).join("") +
+    '<option value="Custom">Custom size…</option>';
+  $("#p_cur").textContent = `(${S.settings.config.report.currency || ""})`;
+  await fillTemplates();
+  const prods = products();
+  if (!E.pid || (!E.isNew && !prods[E.pid])) selectProduct(S.settings.config.active_product);
+  else if (!E.dirty && !E.isNew) selectProduct(E.pid);
+  else renderEditor();
+  await renderProductList();
+}
+async function renderProductList() {
+  const prods = products(); const active = S.settings.config.active_product;
+  await Promise.all(Object.entries(prods).map(async ([k, v]) => {
+    const key = JSON.stringify([v.size_in, v.sheet]);
+    if (E.layouts[k]?.key !== key) E.layouts[k] = { key, lay: (await api("/api/products/preview", { json: v })).layout };
+  }));
+  const items = Object.entries(prods).map(([k, v]) => {
+    const lay = E.layouts[k]?.lay;
+    return `<div class="pitem ${k === E.pid && !E.isNew ? "sel" : ""}" data-pid="${esc(k)}">${sheetSVG(lay, { mini: true })}
+      <div class="t"><b>${esc(v.label || k)}</b><span>${esc(sizeText(v.size_in))} · ${lay?.count ?? "?"} on ${esc(v.sheet.preset === "Custom" ? sizeText(v.sheet.size_in) : v.sheet.preset)}</span>
+      <div class="muted small">${v.price ? esc(money(v.price)) + " each" : "no price"}</div></div>${k === active ? '<span class="tag">in use</span>' : ""}</div>`;
+  });
+  if (E.isNew) items.push(`<div class="pitem sel"><div class="t"><b>${esc(E.p.label || "New product")}</b><span>not saved yet</span></div></div>`);
+  $("#productList").innerHTML = items.join("");
+}
+$("#productList").onclick = (e) => {
+  const it = e.target.closest("[data-pid]"); if (!it) return;
+  if (E.dirty && !confirm("Discard unsaved changes to this product?")) return;
+  selectProduct(it.dataset.pid); renderProductList();
+};
+function selectProduct(pid) {
+  E.pid = pid; E.p = clone(products()[pid]); E.isNew = false; E.dirty = false;
+  renderEditor();
+}
+function setUnit(u) {
+  if (E.p) readForm();
+  E.unit = u; localStorage.setItem("ss-unit", u);
+  $$("#unitSeg button").forEach((b) => b.classList.toggle("on", b.dataset.u === u));
+  $$("#editor .u").forEach((i) => (i.textContent = `(${u === "in" ? "inch" : u})`));
+  if (E.p) renderEditor(true);
+}
+$("#unitSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) setUnit(b.dataset.u); };
+
+function renderEditor(keepDirty = false) {
+  const p = E.p; if (!p) return;
+  const sh = p.sheet;
   const set = (id, v) => { const el = $("#" + id); if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? ""; };
-  set("s_event_name", c.event.name); set("s_event_date", c.event.date_text);
-  set("s_wifi_ssid", c.network.wifi_ssid); set("s_wifi_pw", c.network.wifi_password);
-  set("s_mode", c.print.mode); set("s_copies", c.print.copies); set("s_batch", c.print.batch_wait_sec); set("s_scale", c.print.scale);
-  $("#s_prod_label").textContent = p.label || pid;
-  set("s_crop", p.crop);
-  (p.photo_area || [0, 0, 1, 1]).forEach((v, i) => set("s_area" + i, v));
-  set("s_cols", p.sheet.layout[0]); set("s_rows", p.sheet.layout[1]); set("s_gap", p.sheet.gap_in); set("s_cut", p.sheet.cut_marks);
-  set("s_text_on", p.text.enabled); set("s_text", p.text.content); set("s_text_size", p.text.size_pt); set("s_text_color", p.text.color);
-  $("#s_preset").innerHTML = S.settings.presets.map((x) => `<option>${x}</option>`).join(""); set("s_preset", c.adjust.preset);
-  set("s_b", c.adjust.brightness); set("s_c", c.adjust.contrast); set("s_s", c.adjust.saturation); sliderLabels();
-  set("s_upload_on", c.sources.upload.enabled); set("s_maxside", c.sources.upload.max_side);
-  set("s_pin", c.server.dashboard_pin); set("s_currency", c.report.currency); set("s_price", p.price);
-  $("#s_cur_label").textContent = c.report.currency || "";
-  set("s_check_status", c.print.check_status);
-  await fillTemplates(p.template);
+  $("#edTitle").textContent = E.isNew ? "New product" : p.label || E.pid;
+  $("#edId").textContent = E.isNew ? "" : (E.pid === S.settings.config.active_product ? "Used for new photos" : "");
+  set("p_label", p.label); set("p_price", p.price);
+  set("p_w", toU(p.size_in[0])); set("p_h", toU(p.size_in[1]));
+  set("p_preset", sh.preset || "Custom"); set("p_orient", sh.orientation || "auto");
+  set("p_sw", toU(sh.size_in[0])); set("p_sh", toU(sh.size_in[1]));
+  set("p_margin", toU(sh.margin_in)); set("p_gap", toU(sh.gap_in));
+  const manual = Array.isArray(sh.layout);
+  set("p_layout", manual ? "manual" : "auto"); set("p_cols", manual ? sh.layout[0] : ""); set("p_rows", manual ? sh.layout[1] : "");
+  set("p_rotate", sh.rotate !== false); set("p_cut", sh.cut_marks); set("p_sheetlabel", sh.label);
+  set("p_crop", p.crop); set("p_border", toU(p.border_in || 0)); set("p_dpi", p.dpi); set("p_match", p.match_orientation);
+  set("p_template", p.template || "");
+  set("p_text_on", p.text?.enabled); set("p_text", p.text?.content); set("p_text_size", p.text?.size_pt); set("p_text_color", p.text?.color || "#ffffff");
+  $("#quickSizes").innerHTML = QUICK.map(([w, h]) => `<button data-q="${w},${h}" class="${p.size_in[0] == w && p.size_in[1] == h ? "on" : ""}">${w} × ${h}″</button>`).join("");
+  $("#p_delete").hidden = E.isNew; $("#p_dup").hidden = E.isNew;
+  if (!keepDirty) E.dirty = false;
+  formVisibility(); markDirty(E.dirty); preview();
+}
+function formVisibility() {
+  $("#customRow").hidden = $("#p_preset").value !== "Custom";
+  $("#manualRow").hidden = $("#p_layout").value !== "manual";
+  $("#textRow").hidden = !$("#p_text_on").checked;
+}
+function readForm() {
+  const p = E.p; const v = (id) => $("#" + id).value; const c = (id) => $("#" + id).checked;
+  p.label = v("p_label").trim(); p.price = parseFloat(v("p_price")) || 0;
+  p.size_in = [fromU(v("p_w")), fromU(v("p_h"))].map((x) => +x.toFixed(4));
+  const preset = v("p_preset");
+  const sp = S.presets.find((s) => s.name === preset);
+  p.sheet = { ...p.sheet, preset, orientation: v("p_orient"),
+    size_in: sp ? [sp.w, sp.h] : [fromU(v("p_sw")), fromU(v("p_sh"))].map((x) => +x.toFixed(4)),
+    margin_in: +fromU(v("p_margin")).toFixed(4), gap_in: +fromU(v("p_gap")).toFixed(4),
+    layout: v("p_layout") === "manual" ? [parseInt(v("p_cols")) || 1, parseInt(v("p_rows")) || 1] : "auto",
+    rotate: c("p_rotate"), cut_marks: c("p_cut"), label: c("p_sheetlabel") };
+  p.crop = v("p_crop"); p.border_in = +fromU(v("p_border")).toFixed(4); p.dpi = parseInt(v("p_dpi")) || 300; p.match_orientation = c("p_match");
+  p.template = v("p_template");
+  p.text = { ...(p.text || {}), enabled: c("p_text_on"), content: v("p_text"), size_pt: parseFloat(v("p_text_size")) || 10, color: v("p_text_color") };
+  return p;
+}
+function markDirty(on = true) { E.dirty = on; $("#p_dirty").textContent = on ? "Unsaved changes" : ""; }
+$("#editor").addEventListener("input", (e) => {
+  if (e.target.closest("#unitSeg") || e.target.type === "file") return;
+  if (e.target.id === "p_preset" && e.target.value === "Custom") {
+    const sp = S.presets.find((s) => s.name === E.p.sheet.preset);
+    if (sp) { $("#p_sw").value = toU(sp.w); $("#p_sh").value = toU(sp.h); }
+  }
+  formVisibility(); readForm(); markDirty();
+  $$("#quickSizes button").forEach((b) => { const [w, h] = b.dataset.q.split(",").map(Number); b.classList.toggle("on", Math.abs(E.p.size_in[0] - w) < 1e-3 && Math.abs(E.p.size_in[1] - h) < 1e-3); });
+  clearTimeout(E.timer); E.timer = setTimeout(preview, 160);
+});
+$("#quickSizes").onclick = (e) => {
+  const b = e.target.closest("[data-q]"); if (!b) return;
+  const [w, h] = b.dataset.q.split(",").map(Number);
+  $("#p_w").value = toU(w); $("#p_h").value = toU(h);
+  if (!$("#p_label").value || /^\d/.test($("#p_label").value) || E.isNew) $("#p_label").value = `${w} × ${h} in magnet`;
+  $("#p_w").dispatchEvent(new Event("input", { bubbles: true }));
+};
+$("#p_swap").onclick = () => { const w = $("#p_w").value; $("#p_w").value = $("#p_h").value; $("#p_h").value = w; $("#p_w").dispatchEvent(new Event("input", { bubbles: true })); };
+async function preview() {
+  if (!E.p) return;
   try {
-    const pr = await api("/api/printers");
-    const chosen = c.print.printers || [""];
-    const names = [""].concat(pr.printers.filter((n) => n !== ""), chosen.filter((n) => n && !pr.printers.includes(n)));
-    $("#s_printers").innerHTML = names.map((n) => `<label><input type="checkbox" value="${esc(n)}" ${chosen.includes(n) ? "checked" : ""}>
-      ${n ? esc(n) : `Default printer${pr.default ? " (" + esc(pr.default) + ")" : ""}`}${n && !pr.printers.includes(n) ? ' <span class="problem">not found</span>' : ""}</label>`).join("");
-    $("#s_backend").textContent = pr.backend === "folder" ? "Save-only mode: sheets are saved but not printed." : `Using ${pr.backend} printing`;
-  } catch (e) { $("#s_printers").innerHTML = '<label><input type="checkbox" value="" checked> Default printer</label>'; }
-  $("#s_error").textContent = ""; $("#s_layout_problem").textContent = "";
-  $("#settingsModal").classList.add("open");
+    const r = await api("/api/products/preview", { json: readForm() });
+    const lay = r.layout;
+    $("#sheetSvg").outerHTML = sheetSVG(lay || { sheet_in: E.p.sheet.size_in, piece_in: [0, 0], cells: [] }).replace("<svg", '<svg id="sheetSvg"');
+    $("#pvCount").textContent = lay ? lay.count : "0";
+    const sheetName = E.p.sheet.preset === "Custom" ? `${toU(E.p.sheet.size_in[0])} × ${toU(E.p.sheet.size_in[1])} ${E.unit} sheet` : E.p.sheet.preset;
+    $("#pvText").textContent = `pieces per ${sheetName}`;
+    $("#pvDetail").innerHTML = lay && lay.count
+      ? `${lay.cols} across × ${lay.rows} down · sheet ${lay.sheet_in[0] > lay.sheet_in[1] ? "landscape" : "portrait"}${lay.rotated ? " · pieces turned" : ""}<br>piece ${toU(lay.piece_in[0])} × ${toU(lay.piece_in[1])} ${E.unit}`
+      : "";
+    $("#p_problem").textContent = (r.problems || []).join(" ");
+    $("#p_save").disabled = $("#p_save_active").disabled = !!(r.problems || []).length;
+  } catch (e) { $("#p_problem").textContent = e.message; }
 }
-async function fillTemplates(selected) {
+function slugFor(label) {
+  const base = (label || "product").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "product";
+  let id = /^[a-z0-9]/.test(base) ? base : "p_" + base, n = 2;
+  while (products()[id]) id = `${base}_${n++}`;
+  return id;
+}
+async function saveProduct(makeActive) {
+  const p = readForm();
+  if (!p.label) { $("#p_problem").textContent = "Give the product a name."; return; }
+  const pid = E.isNew ? slugFor(p.label) : E.pid;
+  try {
+    await api(`/api/products/${pid}`, { method: "PUT", json: p });
+    if (makeActive) await api("/api/settings", { json: { active_product: pid } });
+    E.isNew = false; E.pid = pid; E.dirty = false;
+    await refreshState();
+    await openProducts();
+    toast(makeActive ? `${p.label} saved. New photos use it.` : `${p.label} saved`, "info");
+  } catch (e) { $("#p_problem").textContent = e.message; }
+}
+$("#p_save").onclick = () => saveProduct(false);
+$("#p_save_active").onclick = () => saveProduct(true);
+$("#p_dup").onclick = () => { readForm(); E.p = clone(E.p); E.p.label = (E.p.label || "") + " copy"; E.isNew = true; renderEditor(); markDirty(); renderProductList(); };
+$("#newProductBtn").onclick = () => {
+  if (E.dirty && !confirm("Discard unsaved changes to this product?")) return;
+  const base = clone(products()[S.settings.config.active_product]);
+  E.p = { ...base, label: "New magnet", price: 0, template: "", template_landscape: "", photo_area: [0, 0, 1, 1], text: { ...(base.text || {}), enabled: false } };
+  E.isNew = true; renderEditor(); markDirty(); renderProductList(); $("#p_label").select();
+};
+$("#p_delete").onclick = async () => {
+  if (!confirm(`Delete the product "${E.p.label || E.pid}"? Photos already printed are not affected.`)) return;
+  try { await api(`/api/products/${E.pid}`, { method: "DELETE" }); E.pid = null; E.dirty = false; await openProducts(); await refreshState(); toast("Product deleted", "info"); }
+  catch (e) { toast(e.message); }
+};
+async function fillTemplates() {
   const list = await api("/api/templates");
-  $("#s_template").innerHTML = ['<option value="">No frame</option>'].concat(list.map((t) => `<option ${t === selected ? "selected" : ""}>${esc(t)}</option>`)).join("");
+  $("#p_template").innerHTML = ['<option value="">No frame (plain photo)</option>'].concat(list.map((t) => `<option>${esc(t)}</option>`)).join("");
+  if (E.p) $("#p_template").value = E.p.template || "";
 }
-function sliderLabels() { for (const k of ["b", "c", "s"]) $("#v_" + k).textContent = (+$("#s_" + k).value).toFixed(2); }
-["s_b", "s_c", "s_s"].forEach((id) => ($("#" + id).oninput = sliderLabels));
-
-function productChanges() {
-  const n = (id) => parseFloat($("#" + id).value);
-  return {
-    crop: $("#s_crop").value, template: $("#s_template").value, price: parseFloat($("#s_price").value) || 0,
-    photo_area: [0, 1, 2, 3].map((i) => n("s_area" + i)),
-    sheet: { layout: [parseInt($("#s_cols").value), parseInt($("#s_rows").value)], gap_in: n("s_gap"), cut_marks: $("#s_cut").checked },
-    text: { enabled: $("#s_text_on").checked, content: $("#s_text").value, size_pt: n("s_text_size"), color: $("#s_text_color").value },
-  };
-}
-async function checkLayout() {
-  const c = S.settings.config; const p = c.products[c.active_product];
-  const ch = productChanges();
-  const merged = { ...p, ...ch, sheet: { ...p.sheet, ...ch.sheet } };
-  const r = await api("/api/products/check", { json: merged });
-  $("#s_layout_problem").textContent = r.problems.join("; ");
-}
-["s_cols", "s_rows", "s_gap"].forEach((id) => $("#" + id).addEventListener("change", checkLayout));
-
-$("#s_template_file").onchange = async (e) => {
+$("#p_template_file").onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
   const fd = new FormData(); fd.append("file", f);
-  try { const r = await api("/api/templates", { method: "POST", body: fd }); await fillTemplates(r.path); toast("Frame uploaded", "info"); }
+  try { const r = await api("/api/templates", { method: "POST", body: fd }); await fillTemplates(); $("#p_template").value = r.path; readForm(); markDirty(); preview(); toast("Frame uploaded", "info"); }
   catch (err) { toast(err.message); }
   e.target.value = "";
 };
+window.addEventListener("beforeunload", (e) => { if (E.dirty) { e.preventDefault(); e.returnValue = ""; } });
 
-$("#s_save").onclick = async () => {
-  const c = S.settings.config;
-  if (!$$("#s_printers input:checked").length) { $("#s_error").textContent = "Tick at least one printer."; return; }
-  const changes = {
-    event: { name: $("#s_event_name").value, date_text: $("#s_event_date").value },
-    network: { wifi_ssid: $("#s_wifi_ssid").value, wifi_password: $("#s_wifi_pw").value },
-    print: { mode: $("#s_mode").value, copies: parseInt($("#s_copies").value) || 1, batch_wait_sec: parseFloat($("#s_batch").value) || 0,
-             printers: $$("#s_printers input:checked").map((x) => x.value), scale: $("#s_scale").value,
-             check_status: $("#s_check_status").checked },
-    server: { dashboard_pin: $("#s_pin").value.trim() },
-    report: { currency: $("#s_currency").value.trim() },
-    products: { [c.active_product]: productChanges() },
-    adjust: { preset: $("#s_preset").value, brightness: +$("#s_b").value, contrast: +$("#s_c").value, saturation: +$("#s_s").value },
-    sources: { upload: { enabled: $("#s_upload_on").checked, max_side: parseInt($("#s_maxside").value) || 2400 } },
-  };
-  try {
-    S.settings = await api("/api/settings", { json: changes });
-    $("#settingsModal").classList.remove("open");
-    await refreshState();
-    toast("Settings saved. Use “Apply to waiting photos” to re-make photos not printed yet.", "info");
-  } catch (err) { $("#s_error").textContent = err.message; }
-};
-$("#s_apply_waiting").onclick = async () => {
-  try { const r = await api("/api/photos/reprocess_waiting", { json: {} }); toast(`Re-making ${r.count} waiting photo(s)`, "info"); }
-  catch (err) { toast(err.message); }
-};
-$("#settingsBtn").onclick = () => openSettings().catch((e) => toast(e.message));
+/* ======================= Sales ======================= */
+function barList(rows, labelFn, valueFn, textFn) {
+  if (!rows.length) return '<p class="muted">Nothing printed yet.</p>';
+  const max = Math.max(...rows.map(valueFn), 1);
+  return `<div class="barlist">${rows.map((r) => `<div class="barrow"><div class="lbl"><span>${labelFn(r)}</span><b>${textFn(r)}</b></div>
+    <div class="track"><i style="width:${(100 * valueFn(r)) / max}%"></i></div></div>`).join("")}</div>`;
+}
+function renderSalesPage() {
+  const r = S.state?.report; if (!r) return;
+  $("#salesEvent").textContent = r.event || "";
+  $("#heroAmount").textContent = money(r.amount);
+  $("#heroSub").textContent = `${num(r.pieces)} piece(s) on ${num(r.sheets)} sheet(s)`;
+  const avg = r.pieces ? r.amount / r.pieces : 0;
+  $("#salesKpis").innerHTML =
+    kpi("g1", "print", "Pieces printed", num(r.pieces)) + kpi("g5", "sheet", "Sheets", num(r.sheets)) +
+    kpi("g3", "cam", "Photos received", num(r.photos_received), `${num(r.photos_printed)} printed · ${num(r.rejected)} rejected`) +
+    kpi("g2", "coin", "Average per piece", esc(money(avg)));
+  $("#byProduct").innerHTML = r.products.length
+    ? barList(r.products, (p) => `${esc(p.label)} <span class="muted small">${p.pieces} × ${esc(money(p.price))}</span>`, (p) => p.amount || p.pieces, (p) => esc(p.price ? money(p.amount) : `${p.pieces} pcs`))
+    : '<p class="muted">Nothing printed yet.</p>';
+  $("#bySource").innerHTML = barList(r.sources || [], (s) => esc(srcText(s.source)), (s) => s.pieces, (s) => `${num(s.pieces)} pcs <span class="muted small">· ${num(s.photos)} photos</span>`);
+  $("#byPrinter").innerHTML = barList(r.printers || [], (p) => esc(p.printer || "Default printer"), (p) => p.sheets, (p) => `${num(p.sheets)} sheets`);
+  renderHourly(r.hourly || []);
+}
+function renderHourly(rows) {
+  const box = $("#hourlyChart");
+  const hour = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric" });
+  $("#hourlyTable").innerHTML = `<table><tr><th>Hour</th><th class="n">Pieces</th></tr>${rows.map((h) => `<tr><td>${hour(h.t)} – ${hour(h.t + 3600)}</td><td class="n">${h.pieces}</td></tr>`).join("")}</table>`;
+  if (!rows.length) { box.innerHTML = '<div class="chart-empty">The chart fills in as sheets print.</div>'; return; }
+  // continuous hours from first to last
+  const all = []; for (let t = rows[0].t; t <= rows[rows.length - 1].t; t += 3600) all.push({ t, pieces: rows.find((h) => h.t === t)?.pieces || 0 });
+  const W = Math.max(box.clientWidth || 700, 300), H = 240, L = 40, R = 10, T = 18, B = 28;
+  const max = Math.max(...all.map((h) => h.pieces), 1);
+  const step = Math.pow(10, Math.floor(Math.log10(max))); const nice = Math.ceil(max / step) * step;
+  const ticks = [0, nice / 2, nice];
+  const band = (W - L - R) / all.length; const bw = Math.min(24, band * 0.6);
+  const y = (v) => T + (H - T - B) * (1 - v / nice);
+  const css = getComputedStyle(document.documentElement);
+  const grid = css.getPropertyValue("--border").trim(), muted = css.getPropertyValue("--muted").trim(), bar = css.getPropertyValue("--chart").trim();
+  const labelEvery = Math.ceil(all.length / Math.floor((W - L) / 54));
+  const bars = all.map((h, i) => {
+    const x = L + band * i + (band - bw) / 2, top = y(h.pieces), hgt = H - B - top;
+    const r = Math.min(4, hgt);
+    const path = h.pieces ? `M${x},${H - B} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${H - B} Z` : "";
+    return `<g data-i="${i}"><rect x="${L + band * i}" y="${T}" width="${band}" height="${H - T - B}" fill="transparent"/>${path ? `<path d="${path}" fill="${bar}"/>` : ""}
+      ${i % labelEvery === 0 ? `<text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" font-size="11" fill="${muted}">${hour(h.t)}</text>` : ""}</g>`;
+  }).join("");
+  const peak = all.reduce((a, b) => (b.pieces > a.pieces ? b : a));
+  const pi = all.indexOf(peak);
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Pieces printed per hour, peak ${peak.pieces} at ${hour(peak.t)}">
+    ${ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${grid}" stroke-width="1"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="${muted}">${v}</text>`).join("")}
+    ${bars}
+    <text x="${L + band * pi + band / 2}" y="${y(peak.pieces) - 6}" text-anchor="middle" font-size="11.5" font-weight="600" fill="${css.getPropertyValue("--text").trim()}">${peak.pieces}</text>
+  </svg><div class="tip" hidden></div>`;
+  const tip = $(".tip", box);
+  $("svg", box).addEventListener("mousemove", (e) => {
+    const g = e.target.closest("[data-i]"); if (!g) { tip.hidden = true; return; }
+    const h = all[+g.dataset.i]; const bb = box.getBoundingClientRect();
+    tip.innerHTML = `${hour(h.t)} – ${hour(h.t + 3600)}<br><b>${h.pieces} piece(s)</b>`;
+    tip.style.left = `${((L + band * (+g.dataset.i + 0.5)) / W) * bb.width}px`; tip.style.top = `${(y(h.pieces) / H) * bb.height}px`; tip.hidden = false;
+  });
+  $("svg", box).addEventListener("mouseleave", () => (tip.hidden = true));
+}
+$("#hourlyTableBtn").onclick = () => { const t = $("#hourlyTable"); t.hidden = !t.hidden; $("#hourlyTableBtn").textContent = t.hidden ? "Show table" : "Hide table"; };
+window.addEventListener("resize", () => { if (S.page === "sales") renderHourly(S.state?.report?.hourly || []); });
 
-/* ---------- events ---------- */
+/* ======================= Events ======================= */
 async function openEvents() {
   const r = await api("/api/events");
   const date = (t) => (t ? new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : "");
   $("#eventsList").innerHTML = r.events.map((e) => `
-    <div class="row event-row ${e.current ? "current" : ""}">
-      <span class="grow"><b>${esc(e.name)}</b> ${e.current ? '<span class="tag">open now</span>' : ""}<br>
-        <span class="muted small">${date(e.started)} · ${e.photos} photos · ${e.sheets} sheets · ${esc(e.folder)}</span></span>
-      ${e.current ? "" : `<button data-folder="${esc(e.folder)}">Open</button>`}
-    </div>`).join("") || '<span class="muted">No events yet.</span>';
-  $("#eventsModal").classList.add("open");
+    <div class="ecard ${e.current ? "current" : ""}">
+      <div><b style="font-size:16px">${esc(e.name)}</b> ${e.current ? '<span class="tag">open now</span>' : ""}<div class="muted small">${date(e.started)} · ${esc(e.folder)}</div></div>
+      <div class="nums"><span><b>${num(e.photos)}</b>photos</span><span><b>${num(e.sheets)}</b>sheets</span></div>
+      ${e.current ? "" : `<button class="soft" data-folder="${esc(e.folder)}">Open this event</button>`}
+    </div>`).join("") || '<p class="muted">No events yet.</p>';
 }
 function busyWarning() {
   const q = S.queue || {};
   const waiting = (q.buckets || []).reduce((n, b) => n + b.pending, 0) + (q.jobs_waiting || 0);
   return waiting ? `\n\n${waiting} piece(s)/sheet(s) are still waiting to print in this event. They will print when you come back to it.` : "";
 }
-$("#eventName").onclick = () => openEvents().catch((e) => toast(e.message));
 $("#newEventBtn").onclick = async () => {
   const name = $("#newEventName").value.trim();
   if (!name) return $("#newEventName").focus();
   if (!confirm(`Start the new event "${name}"?${busyWarning()}`)) return;
-  try { $("#newEventBtn").disabled = true; await api("/api/events", { json: { name } }); location.reload(); }
+  try { $("#newEventBtn").disabled = true; await api("/api/events", { json: { name } }); location.hash = "live"; location.reload(); }
   catch (err) { toast(err.message); $("#newEventBtn").disabled = false; }
 };
 $("#eventsList").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-folder]"); if (!b) return;
   if (!confirm(`Open this event?${busyWarning()}`)) return;
-  try { b.disabled = true; await api("/api/events/switch", { json: { folder: b.dataset.folder } }); location.reload(); }
+  try { b.disabled = true; await api("/api/events/switch", { json: { folder: b.dataset.folder } }); location.hash = "live"; location.reload(); }
   catch (err) { toast(err.message); b.disabled = false; }
 });
 
-/* ---------- live connection ---------- */
+/* ======================= Devices ======================= */
+const AV = ["g1", "g2", "g3", "g4", "g5"];
+function renderDevices(devs) {
+  const n = (devs || []).filter((d) => Date.now() / 1000 - d.last_seen < 300).length;
+  $("#navDevices").textContent = n || "";
+  if (!devs?.length) return;
+  $("#devices").innerHTML = devs.map((d, i) => {
+    const fresh = Date.now() / 1000 - d.last_seen < 300;
+    const sn = srcName(d.source);
+    return `<div class="dev"><span class="av ${AV[i % AV.length]}">${esc((sn.name || "?")[0].toUpperCase())}</span>
+      <span class="grow"><b>${esc(sn.name)}</b><div class="muted small">${esc(sn.kind)}${sn.kind ? " · " : ""}${num(d.count)} photo(s) · last ${ago(d.last_seen)}</div></span>
+      <span class="status-pill ${fresh ? "" : "warn"}">${fresh ? "active" : "idle"}</span></div>`;
+  }).join("");
+}
+function renderDevicesPage() {
+  const st = S.state; if (!st) return;
+  $("#qrUpload").src = "/qr/upload.png?" + Date.now();
+  $("#uploadUrl").textContent = st.urls.upload; $("#uploadUrl").href = st.urls.upload;
+  const port = location.port || 80;
+  $("#otherIps").textContent = st.urls.ips.length > 1 ? "Other addresses of this laptop: " + st.urls.ips.slice(1).map((i) => `${i}:${port}`).join(", ") : "";
+  $("#wifiQrBox").hidden = !st.wifi; $("#qrStep").textContent = st.wifi ? "2. " : "";
+  if (st.wifi) { $("#qrWifi").src = "/qr/wifi.png?" + Date.now(); $("#wifiName").textContent = S.settings?.config.network.wifi_ssid || ""; }
+  const ip = st.urls.ips[0] || "this laptop's IP";
+  $("#ftpInfo").innerHTML = st.ftp.enabled
+    ? `<div class="kv"><span>Server</span><b>${esc(ip)}</b><span>Port</span><b>${st.ftp.port}</b><span>Mode</span><b>Passive mode ON</b></div>
+       <p class="muted small">On the Canon: Wi-Fi function → Transfer images to FTP server → enter these. Use one login per camera so you can see who took each photo.</p>`
+    : '<p class="muted">Camera FTP is turned off in config.yaml (sources.ftp.enabled).</p>';
+  const users = S.settings?.config?.sources?.ftp?.users || {};
+  $("#ftpUsers").innerHTML = Object.entries(users).map(([u, pw]) => ftpRow(u, pw)).join("") || ftpRow("", "");
+  $("#hotFolders").innerHTML = st.hot_folders.map((f) => `<div class="kv"><span>Folder</span><code>${esc(f)}</code></div>`).join("") || '<p class="muted">No hot folder set.</p>';
+  renderDevices(st.devices);
+}
+const ftpRow = (u, pw) => `<div class="field-row ftp-row"><label class="field"><span>Login</span><input class="fu" value="${esc(u)}" maxlength="24"></label>
+  <label class="field"><span>Password</span><input class="fp" value="${esc(pw)}"></label><button class="ghost" data-rm title="Remove">✕</button></div>`;
+$("#ftpAdd").onclick = () => { const n = $$(".ftp-row").length + 1; $("#ftpUsers").insertAdjacentHTML("beforeend", ftpRow(`cam${n}`, String(1000 + Math.floor(Math.random() * 9000)))); };
+$("#ftpUsers").onclick = (e) => { if (e.target.closest("[data-rm]")) e.target.closest(".ftp-row").remove(); };
+$("#ftpSave").onclick = async () => {
+  const users = {};
+  for (const r of $$(".ftp-row")) { const u = $(".fu", r).value.trim(); if (u) users[u] = $(".fp", r).value.trim(); }
+  try { await api("/api/ftp/users", { method: "PUT", json: { users } }); S.settings = await api("/api/settings"); await refreshState(); renderDevicesPage(); toast("Camera logins saved. They work at once.", "info"); }
+  catch (e) { toast(e.message); }
+};
+
+/* ======================= Settings ======================= */
+async function saveSettings(changes, okMsg) {
+  try { S.settings = await api("/api/settings", { json: changes }); await refreshState(); if (okMsg) toast(okMsg, "info"); return true; }
+  catch (err) { toast(err.message); return false; }
+}
+async function openSettings() {
+  S.settings = await api("/api/settings");
+  const c = S.settings.config;
+  const set = (id, v) => { const el = $("#" + id); if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? ""; };
+  set("s_event_name", c.event.name); set("s_event_date", c.event.date_text); set("s_currency", c.report.currency);
+  set("s_mode", c.print.mode); set("s_copies", c.print.copies); set("s_batch", c.print.batch_wait_sec);
+  set("s_paper", c.print.paper || "auto"); set("s_scale", c.print.scale); set("s_check_status", c.print.check_status);
+  $("#s_preset").innerHTML = S.settings.presets.map((x) => `<option value="${x}">${{ none: "Natural (no change)", bw: "Black & white" }[x] || x[0].toUpperCase() + x.slice(1)}</option>`).join("");
+  set("s_preset", c.adjust.preset); set("s_b", c.adjust.brightness); set("s_c", c.adjust.contrast); set("s_s", c.adjust.saturation); sliderLabels();
+  set("s_upload_on", c.sources.upload.enabled); set("s_maxside", c.sources.upload.max_side);
+  set("s_wifi_ssid", c.network.wifi_ssid); set("s_wifi_pw", c.network.wifi_password);
+  set("s_pin", c.server.dashboard_pin); set("s_theme", document.documentElement.dataset.theme); set("s_sound", c.ui?.sound !== false);
+  set("s_auto_update", c.update?.auto_check !== false);
+  $("#dataDir").textContent = S.state?.data_dir || "";
+  try {
+    const pr = await api("/api/printers");
+    const chosen = c.print.printers || [""];
+    const names = [""].concat(pr.printers.filter((n) => n !== ""), chosen.filter((n) => n && !pr.printers.includes(n)));
+    $("#s_printers").innerHTML = names.map((n) => `<label><input type="checkbox" value="${esc(n)}" ${chosen.includes(n) ? "checked" : ""}>
+      ${n ? esc(n) : `Windows default printer${pr.default ? " (" + esc(pr.default) + ")" : ""}`}${n && !pr.printers.includes(n) ? ' <span class="problem">not found</span>' : ""}</label>`).join("");
+    $("#s_backend").textContent = pr.backend === "folder" ? "Save-only mode: sheets are saved but not printed." : "";
+  } catch (e) { $("#s_printers").innerHTML = '<label><input type="checkbox" value="" checked> Windows default printer</label>'; }
+  $("#s_error").textContent = "";
+  renderUpdate(S.update || S.state?.update);
+}
+function sliderLabels() { for (const k of ["b", "c", "s"]) $("#v_" + k).textContent = (+$("#s_" + k).value).toFixed(2); }
+["s_b", "s_c", "s_s"].forEach((id) => ($("#" + id).oninput = sliderLabels));
+$("#s_theme").onchange = (e) => setTheme(e.target.value);
+$("#s_save").onclick = async () => {
+  if (!$$("#s_printers input:checked").length) { $("#s_error").textContent = "Tick at least one printer."; return; }
+  const v = (id) => $("#" + id).value, c = (id) => $("#" + id).checked;
+  const changes = {
+    event: { name: v("s_event_name"), date_text: v("s_event_date") },
+    report: { currency: v("s_currency").trim() },
+    print: { mode: v("s_mode"), copies: parseInt(v("s_copies")) || 1, batch_wait_sec: parseFloat(v("s_batch")) || 0,
+             printers: $$("#s_printers input:checked").map((x) => x.value), paper: v("s_paper"), scale: v("s_scale"), check_status: c("s_check_status") },
+    adjust: { preset: v("s_preset"), brightness: +v("s_b"), contrast: +v("s_c"), saturation: +v("s_s") },
+    sources: { upload: { enabled: c("s_upload_on"), max_side: parseInt(v("s_maxside")) || 2400 } },
+    network: { wifi_ssid: v("s_wifi_ssid"), wifi_password: v("s_wifi_pw") },
+    server: { dashboard_pin: v("s_pin").trim() },
+    ui: { theme: v("s_theme"), sound: c("s_sound") },
+    update: { auto_check: c("s_auto_update") },
+  };
+  try { S.settings = await api("/api/settings", { json: changes }); $("#s_error").textContent = ""; await refreshState(); toast("Settings saved", "info"); }
+  catch (err) { $("#s_error").textContent = err.message; }
+};
+$("#s_apply_waiting").onclick = async () => {
+  try { const r = await api("/api/photos/reprocess_waiting", { json: {} }); toast(`Re-making ${r.count} photo(s) not printed yet`, "info"); } catch (err) { toast(err.message); }
+};
+
+/* ---------- updates ---------- */
+function renderUpdate(u) {
+  if (!u) return;
+  S.update = u;
+  const info = u.info || {};
+  const newer = !!info.newer;
+  $("#navUpdate").hidden = !newer;
+  $("#updateBanner").hidden = !newer || S.page === "settings" || localStorage.getItem("ss-skip") === info.latest;
+  if (newer) $("#updateBannerText").textContent = `StallSync ${info.latest} is ready to install (you have ${u.current}).`;
+  let big, sub;
+  if (u.state === "checking") { big = "Checking…"; sub = "Looking for a new version on GitHub"; }
+  else if (u.state === "downloading") { big = `Downloading ${info.latest || ""}`; sub = `${Math.round((u.progress || 0) * 100)}%`; }
+  else if (u.state === "installing") { big = "Installing…"; sub = "StallSync will close and open again in a few seconds."; }
+  else if (u.state === "error") { big = `Version ${u.current}`; sub = `<span class="problem">${esc(u.error)}</span>`; }
+  else if (newer) { big = `New: version ${info.latest}`; sub = `You have ${u.current}${info.published ? " · released " + new Date(info.published).toLocaleDateString() : ""}`; }
+  else if (u.checked_at) { big = `Version ${u.current}`; sub = "You have the newest version ✓"; }
+  else { big = `Version ${u.current}`; sub = "Connect the laptop to the internet, then check for updates."; }
+  $("#updState").innerHTML = `<div class="kpi" style="box-shadow:none;border:none;padding:0;background:none"><div class="ico ${newer ? "g3" : "g1"}">${ICON.bolt}</div><div><div class="big">${big}</div><div class="muted small">${sub}</div></div></div>`;
+  const busy = u.state === "downloading" || u.state === "installing" || u.state === "checking";
+  $("#updProgress").hidden = !(u.state === "downloading" || u.state === "installing");
+  $("i", $("#updProgress")).style.width = `${Math.round((u.progress || 0) * 100)}%`;
+  $("#updNotes").hidden = !(newer && info.notes); $("#updNotes").textContent = info.notes || "";
+  $("#updInstall").hidden = !newer || !u.can_install;
+  $("#updInstall").disabled = busy || !info.installer;
+  $("#updInstall").textContent = info.installer ? `Update now to ${info.latest}` : "Installer not ready yet";
+  $("#updCheck").disabled = busy;
+}
+$("#updCheck").onclick = () => api("/api/update/check", { json: {} }).then(renderUpdate).catch((e) => toast(e.message));
+$("#updInstall").onclick = async () => {
+  const q = S.queue || {};
+  const busy = (q.buckets || []).reduce((n, b) => n + b.pending, 0) + (q.jobs_waiting || 0);
+  if (!confirm(`Install StallSync ${S.update?.info?.latest} now?\n\nStallSync closes for about a minute and opens again by itself. Windows may ask "Allow changes?" - click Yes.${busy ? `\n\n${busy} piece(s)/sheet(s) are still waiting; they print after the update.` : ""}`)) return;
+  try { renderUpdate(await api("/api/update/install", { json: {} })); } catch (e) { toast(e.message); }
+};
+
+/* ======================= live connection ======================= */
 async function refreshState(full = false) {
   const st = await api("/api/state");
   S.state = st;
-  renderHeader(); renderQueue(st.queue); renderSidebar();
+  renderHeader(); renderQueue(st.queue); renderLiveKpis(); renderDevices(st.devices);
   for (const j of st.jobs) S.jobs.set(j.id, j);
-  renderJobs();
-  if (full) {
-    for (const p of [...st.photos].reverse()) upsertPhoto(p);
-  }
+  if (full) for (const p of [...st.photos].reverse()) upsertPhoto(p);
+  updateCounts();
+  if (S.page === "sales") renderSalesPage();
+  if (S.page === "queue") renderQueuePage();
+  if (S.page === "devices" && full) renderDevicesPage();
 }
-
 function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   S.ws = ws;
   ws.onopen = async () => {
     $("#connDot").className = "dot ok"; $("#connText").textContent = "Live";
-    try { S.settings = await api("/api/settings"); await refreshState(true); } catch (e) {}
+    try {
+      S.settings = await api("/api/settings");
+      const theme = S.settings.config.ui?.theme; if (theme && !localStorage.getItem("ss-theme")) setTheme(theme);
+      await refreshState(true);
+      const first = !S.started; S.started = true;
+      if (first) go((location.hash || "#live").slice(1).replace(/[^a-z]/g, "") || "live");
+    } catch (e) {}
   };
   ws.onclose = (ev) => {
     if (ev.code === 4401) { location.href = "/login"; return; }
@@ -522,14 +820,17 @@ function connect() {
   };
   ws.onmessage = (ev) => {
     const m = JSON.parse(ev.data);
-    if (m.type === "photo" && m.photo) upsertPhoto(m.photo, true);
-    else if (m.type === "job") { S.jobs.set(m.job.id, m.job); renderJobs(); }
+    if (m.type === "photo" && m.photo) { upsertPhoto(m.photo, true); renderLiveKpis(); }
+    else if (m.type === "photo_removed") { S.cards.get(m.id)?.remove(); S.cards.delete(m.id); S.photos.delete(m.id); updateCounts(); }
+    else if (m.type === "job") { S.jobs.set(m.job.id, m.job); if (S.page === "queue") renderJobs(); }
     else if (m.type === "queue") renderQueue(m.queue);
     else if (m.type === "devices") renderDevices(m.devices);
     else if (m.type === "alert") toast(m.message, m.level);
+    else if (m.type === "update") renderUpdate(m.update);
     else if (m.type === "settings") { S.settings = m.settings; refreshState(); }
     else if (m.type === "event_switched") location.reload();
   };
 }
-setInterval(() => { if (S.ws?.readyState === 1) api("/api/state").then((st) => { S.state = st; renderDevices(st.devices); renderStats(st.stats); renderSales(st.report); }).catch(() => {}); }, 15000);
+setInterval(() => { if (S.ws?.readyState === 1) api("/api/state").then((st) => { S.state = st; renderLiveKpis(); renderDevices(st.devices); if (S.page === "sales") renderSalesPage(); }).catch(() => {}); }, 15000);
+setUnit(E.unit);
 connect();

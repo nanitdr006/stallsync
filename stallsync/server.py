@@ -19,7 +19,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, imaging
-from .config import CROP_MODES, PRESETS, ConfigError, product_problems, resource_dir
+from .config import CROP_MODES, PRESETS, ConfigError, normalize_product, product_problems, resource_dir
+from .layout import compute_layout, preset_list
 from .ingest import safe_name
 from .report import build_report, list_events, report_csv
 
@@ -29,10 +30,10 @@ MAX_UPLOAD = 60 * 1024 * 1024
 NO_CACHE = {"Cache-Control": "no-store"}
 COOKIE = "stallsync_auth"
 # reachable without the dashboard PIN (phones / customers)
-PUBLIC_EXACT = {"/up", "/api/upload", "/api/upload/config", "/login", "/favicon.ico"}
+PUBLIC_EXACT = {"/up", "/api/upload", "/api/upload/config", "/login", "/favicon.ico", "/icon.png", "/api/ping"}
 PUBLIC_PREFIX = ("/static/",)
 
-LOGIN_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+LOGIN_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><link rel="icon" href="/icon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>StallSync - PIN</title>
 <link rel="stylesheet" href="/static/style.css"></head>
 <body style="display:flex;align-items:center;justify-content:center;min-height:100vh">
@@ -110,6 +111,17 @@ def create_app(hub) -> FastAPI:
         resp.delete_cookie(COOKIE)
         return resp
 
+    @app.get("/api/ping")
+    async def ping():
+        return {"app": "stallsync", "version": __version__}
+
+    @app.get("/favicon.ico")
+    @app.get("/icon.png")
+    async def favicon():
+        from .icon import png_bytes
+
+        return Response(png_bytes(64), media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+
     # ---- pages ----------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
     async def dashboard():
@@ -129,9 +141,12 @@ def create_app(hub) -> FastAPI:
         }
 
     def products_info() -> dict:
-        return {k: {"label": v.get("label", k), "size_in": v.get("size_in"), "price": v.get("price", 0),
-                    "slots": imaging.sheet_slots(v)}
-                for k, v in cfg.get("products").items()}
+        out = {}
+        for k, v in cfg.get("products").items():
+            lay = compute_layout(v)
+            out[k] = {"label": v.get("label", k), "size_in": v.get("size_in"), "price": v.get("price", 0),
+                      "slots": lay["count"], "sheet": v["sheet"].get("preset"), "sheet_in": lay["sheet_in"]}
+        return out
 
     @app.get("/api/state")
     async def state():
@@ -155,6 +170,8 @@ def create_app(hub) -> FastAPI:
             "hot_folders": [str(cfg.resolve(f)) for f in cfg.get("sources.hot_folders", [])],
             "wifi": bool(cfg.get("network.wifi_ssid")),
             "pin": bool(pin()),
+            "update": hub.updater.public() if hub.updater else None,
+            "data_dir": str(cfg.path.resolve().parent),
         }, headers=NO_CACHE)
 
     @app.get("/api/photos")
@@ -368,7 +385,94 @@ def create_app(hub) -> FastAPI:
 
     @app.post("/api/products/check")
     async def check_product(product: dict):
-        return {"problems": product_problems(product)}
+        return {"problems": product_problems(normalize_product(product))}
+
+    @app.get("/api/sheets")
+    async def sheets():
+        return {"presets": preset_list()}
+
+    @app.post("/api/products/preview")
+    async def preview_product(product: dict):
+        """Live preview for the Products page: how many pieces fit and where."""
+        try:
+            p = normalize_product(product)
+        except Exception as e:  # noqa: BLE001
+            return {"problems": [str(e)], "layout": None}
+        probs = product_problems(p)
+        try:
+            lay = compute_layout(p)
+        except Exception:  # noqa: BLE001
+            lay = None
+        return {"problems": probs, "layout": lay, "product": p}
+
+    def check_pid(pid: str) -> str:
+        import re
+
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_]{0,40}", pid or ""):
+            raise HTTPException(400, "product id: small letters, digits and _ only")
+        return pid
+
+    @app.put("/api/products/{pid}")
+    async def save_product(pid: str, product: dict):
+        check_pid(pid)
+        try:
+            await run_in_threadpool(cfg.set_product, pid, product)
+        except ConfigError as e:
+            raise HTTPException(400, str(e))
+        hub.queue.publish_state()
+        bus.publish("settings", settings=settings_payload())
+        return {"ok": True, "product": cfg.product(pid)}
+
+    @app.delete("/api/products/{pid}")
+    async def delete_product(pid: str):
+        try:
+            await run_in_threadpool(cfg.delete_product, pid)
+        except ConfigError as e:
+            raise HTTPException(400, str(e))
+        bus.publish("settings", settings=settings_payload())
+        return {"ok": True}
+
+    # ---- cameras (FTP logins) ------------------------------------------------
+    @app.put("/api/ftp/users")
+    async def ftp_users(body: dict):
+        users = body.get("users") or {}
+        import re
+
+        clean = {}
+        for k, v in users.items():
+            k, v = str(k).strip(), str(v).strip()
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,24}", k) or not v:
+                raise HTTPException(400, f"camera login '{k}': use letters/digits, and a password")
+            clean[k] = v
+        try:
+            await run_in_threadpool(cfg.update, {"sources": {"ftp": {"users": clean}}})
+        except ConfigError as e:
+            raise HTTPException(400, str(e))
+        await run_in_threadpool(hub.reload_ftp_users)
+        return {"ok": True, "users": list(clean)}
+
+    # ---- updates -----------------------------------------------------------
+    @app.get("/api/update")
+    async def update_status():
+        return hub.updater.public() if hub.updater else {"state": "off"}
+
+    @app.post("/api/update/check")
+    async def update_check():
+        if not hub.updater:
+            raise HTTPException(409, "updates are not available in this mode")
+        return await run_in_threadpool(hub.updater.check)
+
+    @app.post("/api/update/install")
+    async def update_install():
+        from .updater import UpdateError
+
+        if not hub.updater:
+            raise HTTPException(409, "updates are not available in this mode")
+        try:
+            hub.updater.install()
+        except UpdateError as e:
+            raise HTTPException(400, str(e))
+        return hub.updater.public()
 
     @app.get("/api/templates")
     async def templates():

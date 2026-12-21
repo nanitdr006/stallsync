@@ -10,7 +10,7 @@ import webbrowser
 from pathlib import Path
 
 from . import __version__, imaging
-from .config import Config, ConfigError, app_dir
+from .config import Config, ConfigError
 from .db import DB
 from .events import EventBus
 from .ingest import HotFolderWatcher, Ingestor
@@ -32,6 +32,8 @@ class Hub:
         self.lock = threading.RLock()
         self.watcher: HotFolderWatcher | None = None
         self.ftp = None
+        self.ftp_incoming = cfg.path.resolve().parent / "ftp_incoming"
+        self.updater = None  # set by main()
         self._ensure_sample_templates()
         self._open_event()
 
@@ -119,10 +121,14 @@ class Hub:
         try:
             from .ftp_server import start_ftp
 
-            incoming = self.cfg.path.resolve().parent / "ftp_incoming"
-            self.ftp = start_ftp(self.cfg, self, incoming)
+            self.ftp = start_ftp(self.cfg, self, self.ftp_incoming)
         except OSError as e:
             log.error("FTP server could not start (port %s busy?): %s", self.cfg.get("sources.ftp.port"), e)
+
+    def reload_ftp_users(self) -> None:
+        from .ftp_server import reload_users
+
+        reload_users(self.ftp, self.cfg, self.ftp_incoming)
 
     def stop(self) -> None:
         if self.ftp:
@@ -136,55 +142,210 @@ class Hub:
         self.ingestor.shutdown()
 
 
+# ---------------------------------------------------------------------------
+# desktop helpers
+# ---------------------------------------------------------------------------
+def show_error(title: str, message: str) -> None:
+    log.error("%s: %s", title, message)
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(None, message, title, 0x10)
+            return
+        except Exception:  # noqa: BLE001
+            pass
+    print(f"\n  {title}\n  {message}\n", file=sys.stderr)
+
+
+def stallsync_running(port: int) -> bool:
+    import json
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=1.5) as r:
+            return json.load(r).get("app") == "stallsync"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def port_free(port: int) -> bool:
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("0.0.0.0", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def open_dashboard(url: str) -> None:
+    """Open the dashboard: as its own window with Microsoft Edge when possible."""
+    if sys.platform == "win32":
+        import os
+        import subprocess
+
+        for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+            edge = Path(base or "") / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+            if base and edge.exists():
+                try:
+                    subprocess.Popen([str(edge), f"--app={url}", "--window-size=1440,900"], close_fds=True)
+                    return
+                except OSError:
+                    break
+    webbrowser.open(url)
+
+
+def setup_logging(data: Path, console: bool) -> None:
+    from logging.handlers import RotatingFileHandler
+
+    fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    data.mkdir(parents=True, exist_ok=True)
+    fh = RotatingFileHandler(data / "stallsync.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+    fh.setFormatter(fmt)
+    root.addHandler(fh)
+    if console:
+        sh = logging.StreamHandler()
+        sh.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S"))
+        root.addHandler(sh)
+
+
+def run_tray(hub, server, url: str) -> bool:
+    """System-tray icon (Windows). Returns False if a tray is not available here."""
+    try:
+        import pystray
+
+        from .icon import make_icon
+    except Exception:  # noqa: BLE001
+        return False
+
+    def open_folder(*_):
+        import os
+
+        os.startfile(str(hub.cfg.path.resolve().parent))  # type: ignore[attr-defined]
+
+    def quit_app(icon, *_):
+        server.should_exit = True
+        icon.stop()
+
+    upload = hub.urls()["upload"]
+    menu = pystray.Menu(
+        pystray.MenuItem("Open dashboard", lambda *_: open_dashboard(url), default=True),
+        pystray.MenuItem(f"Phones: {upload}", None, enabled=False),
+        pystray.MenuItem("Open StallSync folder", open_folder),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Quit StallSync", quit_app),
+    )
+    icon = pystray.Icon("StallSync", make_icon(64), f"StallSync {__version__}", menu)
+    hub.tray = icon
+    icon.run()
+    return True
+
+
+# ---------------------------------------------------------------------------
+# entry point
+# ---------------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> None:
+    from .config import data_dir
+
     ap = argparse.ArgumentParser(prog="stallsync", description="Offline live photo-to-print hub")
-    ap.add_argument("--config", default=str(app_dir() / "config.yaml"), help="path to config.yaml")
-    ap.add_argument("--no-browser", action="store_true", help="do not open the dashboard in a browser")
+    ap.add_argument("--config", default=None, help="path to config.yaml (default: the StallSync data folder)")
+    ap.add_argument("--no-browser", action="store_true", help="do not open the dashboard")
+    ap.add_argument("--console", action="store_true", help="no tray icon; log to this window (Ctrl+C stops)")
+    ap.add_argument("--smoke-test", metavar="RESULT_JSON", help="run a self-test and write the result (used by the build)")
     args = ap.parse_args(argv)
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-                        datefmt="%H:%M:%S")
+    frozen = getattr(sys, "frozen", False)
+    if sys.stdout is None or sys.stderr is None:  # windowed .exe: there is no console
+        import os
+
+        sys.stdout = sys.stderr = open(os.devnull, "w")  # noqa: SIM115
+
+    if args.smoke_test:
+        from .selftest import smoke_test
+
+        sys.exit(smoke_test(args.smoke_test))
+
+    cfg_path = Path(args.config) if args.config else data_dir() / "config.yaml"
+    use_tray = frozen and sys.platform == "win32" and not args.console
+    setup_logging(cfg_path.parent, console=not use_tray)
+    log.info("StallSync %s starting (data: %s)", __version__, cfg_path.parent)
     try:
-        cfg = Config(args.config)
-    except ConfigError as e:
-        print(f"\n  Problem in {args.config}:\n  {e}\n")
+        cfg = Config(cfg_path)
+    except (ConfigError, OSError) as e:
+        show_error("StallSync could not start", f"Problem in {cfg_path}:\n\n{e}")
         sys.exit(2)
 
-    hub = Hub(cfg)
-    log_file = cfg.event_dir() / "stallsync.log"
-    fh = logging.FileHandler(log_file, encoding="utf-8")
-    fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s"))
-    logging.getLogger().addHandler(fh)
-
-    hub.start_background()
-
-    from .server import create_app
-
-    app = create_app(hub)
     port = int(cfg.get("server.port", 8080))
-    urls = hub.urls()
-    line = "=" * 64
-    print(f"\n{line}\n  StallSync {__version__}  -  event: {cfg.get('event.name')}\n{line}")
-    print(f"  Dashboard (this laptop) : {urls['local']}")
-    for ip in urls["ips"]:
-        print(f"  Phones upload page      : http://{ip}:{port}/up")
-    if cfg.get("sources.ftp.enabled"):
-        print(f"  Camera FTP              : {urls['ips'][0]}  port {cfg.get('sources.ftp.port')}  "
-              f"users: {', '.join(cfg.get('sources.ftp.users') or {})}")
-    for f in cfg.get("sources.hot_folders", []):
-        print(f"  Hot folder (tethering)  : {cfg.resolve(f)}")
-    print(f"  Event files             : {cfg.event_dir()}")
-    print(f"{line}\n  Keep this window open. Press Ctrl+C to stop.\n")
+    local = f"http://127.0.0.1:{port}/"
+    if stallsync_running(port):  # double-clicked again: just show the dashboard
+        open_dashboard(local)
+        return
+    if not port_free(port):
+        show_error("StallSync could not start",
+                   f"Port {port} is used by another program.\n\nClose it, or change server.port in\n{cfg_path}")
+        sys.exit(3)
 
-    if cfg.get("server.open_browser", True) and not args.no_browser:
-        threading.Timer(1.5, lambda: webbrowser.open(urls["local"])).start()
+    hub = Hub(cfg)
+    hub.start_background()
 
     import uvicorn
 
+    from .server import create_app
+    from .updater import Updater
+
+    app = create_app(hub)
+    server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning",
+                                           ws_ping_interval=20, log_config=None))
+
+    def request_exit() -> None:
+        server.should_exit = True
+        tray = getattr(hub, "tray", None)
+        if tray is not None:
+            tray.stop()
+
+    hub.updater = Updater(cfg, hub.bus, __version__, on_exit=request_exit)
+    if cfg.get("update.auto_check", True):
+        hub.updater.check_in_background(8)
+
+    urls = hub.urls()
+    if not use_tray:
+        line = "=" * 64
+        print(f"\n{line}\n  StallSync {__version__}  -  event: {cfg.get('event.name')}\n{line}")
+        print(f"  Dashboard (this laptop) : {local}")
+        for ip in urls["ips"]:
+            print(f"  Phones upload page      : http://{ip}:{port}/up")
+        print(f"  Data folder             : {cfg_path.parent}")
+        print(f"{line}\n  Keep this window open. Press Ctrl+C to stop.\n")
+
+    def open_when_ready() -> None:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.1)
+        if cfg.get("server.open_browser", True) and not args.no_browser:
+            open_dashboard(local)
+
+    threading.Thread(target=open_when_ready, daemon=True).start()
     try:
-        uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning", ws_ping_interval=20)
+        if use_tray:
+            t = threading.Thread(target=server.run, daemon=True, name="web")
+            t.start()
+            if not run_tray(hub, server, local):
+                t.join()
+            else:
+                server.should_exit = True
+                t.join(10)
+        else:
+            server.run()
     finally:
         hub.stop()
+        log.info("StallSync stopped")
 
 
 if __name__ == "__main__":

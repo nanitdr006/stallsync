@@ -12,3 +12,5 @@ opencv-python-headless>=4.8
 pywin32>=306; sys_platform == "win32"
 # HEIC photos from some Android phones (optional)
 pillow-heif>=0.16
+# Tray icon for the installed Windows app
+pystray>=0.19; sys_platform == "win32"
