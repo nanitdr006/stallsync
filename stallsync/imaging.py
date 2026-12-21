@@ -1,0 +1,345 @@
+"""Image pipeline: rotate -> crop -> colour -> frame -> text, and sheet layout."""
+from __future__ import annotations
+
+import datetime as _dt
+import functools
+import logging
+import os
+import threading
+from pathlib import Path
+
+from PIL import Image, ImageColor, ImageDraw, ImageEnhance, ImageFont, ImageOps
+
+log = logging.getLogger("stallsync.imaging")
+
+try:  # HEIC from some Android phones
+    from pillow_heif import register_heif_opener  # type: ignore
+
+    register_heif_opener()
+except Exception:  # noqa: BLE001
+    pass
+
+try:
+    import cv2  # type: ignore
+    import numpy as np  # type: ignore
+
+    _CASCADE_PATH = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+    HAVE_CV2 = os.path.exists(_CASCADE_PATH)
+except Exception:  # noqa: BLE001
+    HAVE_CV2 = False
+
+_local = threading.local()
+
+PRESETS = {
+    # brightness, contrast, saturation, sharpness, warmth
+    "none": (1.0, 1.0, 1.0, 1.0, 0),
+    "indoor": (1.12, 1.05, 1.08, 1.1, 6),
+    "outdoor": (1.0, 1.08, 1.12, 1.15, 0),
+    "warm": (1.03, 1.03, 1.05, 1.05, 14),
+    "vivid": (1.02, 1.12, 1.3, 1.2, 0),
+    "bw": (1.03, 1.15, 0.0, 1.1, 0),
+}
+
+
+def inches_to_px(inches: float, dpi: int) -> int:
+    return int(round(float(inches) * dpi))
+
+
+# ---------------------------------------------------------------------------
+# loading
+# ---------------------------------------------------------------------------
+def open_oriented(path: str | Path, need_px: int | None = None) -> Image.Image:
+    """Open an image fast (JPEG draft decoding) and apply EXIF rotation."""
+    im = Image.open(path)
+    if need_px and im.format == "JPEG":
+        # decode at 1/2, 1/4 or 1/8 scale when the print does not need full resolution
+        im.draft("RGB", (need_px, need_px))
+    im = ImageOps.exif_transpose(im)
+    if im.mode != "RGB":
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA")
+            bg = Image.new("RGB", im.size, (255, 255, 255))
+            bg.paste(im, mask=im.split()[-1])
+            im = bg
+        else:
+            im = im.convert("RGB")
+    return im
+
+
+# ---------------------------------------------------------------------------
+# cropping
+# ---------------------------------------------------------------------------
+def _face_center(im: Image.Image) -> tuple[float, float] | None:
+    if not HAVE_CV2:
+        return None
+    cascade = getattr(_local, "cascade", None)
+    if cascade is None:
+        cascade = cv2.CascadeClassifier(_CASCADE_PATH)
+        _local.cascade = cascade
+    small = im.copy()
+    small.thumbnail((640, 640))
+    gray = np.asarray(small.convert("L"))
+    faces = cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=5, minSize=(24, 24))
+    if len(faces) == 0:
+        return None
+    x0 = min(f[0] for f in faces)
+    y0 = min(f[1] for f in faces)
+    x1 = max(f[0] + f[2] for f in faces)
+    y1 = max(f[1] + f[3] for f in faces)
+    sw, sh = small.size
+    # put the faces slightly above centre (looks natural for portraits)
+    return ((x0 + x1) / 2 / sw, ((y0 + y1) / 2) / sh + 0.08)
+
+
+def crop_box(img_w: int, img_h: int, ratio: float, center: tuple[float, float] = (0.5, 0.5)) -> tuple[int, int, int, int]:
+    """Largest box with width/height == ratio, centred near `center` (0..1), kept inside the image."""
+    if img_w / img_h > ratio:
+        ch = img_h
+        cw = int(round(ch * ratio))
+    else:
+        cw = img_w
+        ch = int(round(cw / ratio))
+    cx = int(center[0] * img_w - cw / 2)
+    cy = int(center[1] * img_h - ch / 2)
+    cx = max(0, min(cx, img_w - cw))
+    cy = max(0, min(cy, img_h - ch))
+    return cx, cy, cx + cw, cy + ch
+
+
+def fit_photo(im: Image.Image, size: tuple[int, int], mode: str, manual: list | None, bg: str) -> Image.Image:
+    tw, th = size
+    ratio = tw / th
+    if manual:
+        x, y, w, h = manual
+        W, H = im.size
+        box = (int(x * W), int(y * H), int((x + w) * W), int((y + h) * H))
+        return im.crop(box).resize(size, Image.LANCZOS)
+    if mode == "fit":
+        canvas = Image.new("RGB", size, ImageColor.getrgb(bg or "#ffffff"))
+        tmp = im.copy()
+        tmp.thumbnail(size, Image.LANCZOS)
+        canvas.paste(tmp, ((tw - tmp.width) // 2, (th - tmp.height) // 2))
+        return canvas
+    center = (0.5, 0.5)
+    if mode == "face_center":
+        center = _face_center(im) or (0.5, 0.45)
+    box = crop_box(im.width, im.height, ratio, center)
+    return im.crop(box).resize(size, Image.LANCZOS)
+
+
+# ---------------------------------------------------------------------------
+# colour
+# ---------------------------------------------------------------------------
+def adjust(im: Image.Image, adj: dict) -> Image.Image:
+    b, c, s, sh, warm = PRESETS.get(adj.get("preset", "none"), PRESETS["none"])
+    b *= float(adj.get("brightness", 1.0))
+    c *= float(adj.get("contrast", 1.0))
+    s *= float(adj.get("saturation", 1.0))
+    sh *= float(adj.get("sharpness", 1.0))
+    if abs(b - 1) > 1e-3:
+        im = ImageEnhance.Brightness(im).enhance(b)
+    if abs(c - 1) > 1e-3:
+        im = ImageEnhance.Contrast(im).enhance(c)
+    if abs(s - 1) > 1e-3:
+        im = ImageEnhance.Color(im).enhance(s)
+    if abs(sh - 1) > 1e-3:
+        im = ImageEnhance.Sharpness(im).enhance(sh)
+    if warm:
+        r, g, bl = im.split()
+        r = r.point(lambda v: min(255, v + warm))
+        bl = bl.point(lambda v: max(0, v - warm))
+        im = Image.merge("RGB", (r, g, bl))
+    return im
+
+
+# ---------------------------------------------------------------------------
+# frame + text
+# ---------------------------------------------------------------------------
+@functools.lru_cache(maxsize=16)
+def _load_template(path: str, mtime: float, size: tuple[int, int]) -> Image.Image:
+    t = Image.open(path).convert("RGBA")
+    if t.size != size:
+        t = t.resize(size, Image.LANCZOS)
+    return t
+
+
+def load_template(path: Path, size: tuple[int, int]) -> Image.Image | None:
+    if not path or not path.is_file():
+        return None
+    return _load_template(str(path), path.stat().st_mtime, size)
+
+
+@functools.lru_cache(maxsize=16)
+def get_font(px: int) -> ImageFont.ImageFont:
+    candidates = [
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    ]
+    for c in candidates:
+        if os.path.exists(c):
+            return ImageFont.truetype(c, px)
+    return ImageFont.load_default(px)
+
+
+def render_text(text_cfg: dict, event: dict) -> str:
+    date = event.get("date_text") or _dt.date.today().strftime("%d %b %Y")
+    try:
+        return str(text_cfg.get("content", "")).format(event=event.get("name", ""), date=date)
+    except (KeyError, IndexError, ValueError):
+        return str(text_cfg.get("content", ""))
+
+
+def draw_text(canvas: Image.Image, text: str, area: list, size_pt: float, dpi: int, color: str) -> None:
+    if not text:
+        return
+    W, H = canvas.size
+    ax, ay, aw, ah = area
+    box = (int(ax * W), int(ay * H), int((ax + aw) * W), int((ay + ah) * H))
+    px = max(8, int(size_pt / 72 * dpi))
+    d = ImageDraw.Draw(canvas)
+    font = get_font(px)
+    # shrink until it fits the area width
+    while px > 8:
+        l, t, r, b = d.textbbox((0, 0), text, font=font)
+        if r - l <= box[2] - box[0] - 8:
+            break
+        px = int(px * 0.9)
+        font = get_font(px)
+    l, t, r, b = d.textbbox((0, 0), text, font=font)
+    x = box[0] + (box[2] - box[0] - (r - l)) / 2 - l
+    y = box[1] + (box[3] - box[1] - (b - t)) / 2 - t
+    d.text((x, y), text, font=font, fill=ImageColor.getrgb(color or "#ffffff"))
+
+
+# ---------------------------------------------------------------------------
+# main entry
+# ---------------------------------------------------------------------------
+def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Path,
+                  manual_crop: list | None = None) -> Image.Image:
+    """Return the finished print-ready image for one piece (magnet / photo)."""
+    pw, ph = (inches_to_px(v, product["dpi"]) for v in product["size_in"])
+    im = open_oriented(src, need_px=2 * max(pw, ph))
+
+    # orientation: only swap when it is safe for the frame design
+    landscape_photo = im.width > im.height
+    landscape_product = pw > ph
+    template_rel = product.get("template") or ""
+    if product.get("match_orientation") and pw != ph and landscape_photo != landscape_product:
+        if not template_rel or product.get("template_landscape"):
+            pw, ph = ph, pw
+            if template_rel:
+                template_rel = product["template_landscape"]
+
+    canvas = Image.new("RGB", (pw, ph), ImageColor.getrgb(product.get("fit_background") or "#ffffff"))
+    area = product.get("photo_area") or [0, 0, 1, 1]
+    ax, ay, aw, ah = area
+    box = (int(round(ax * pw)), int(round(ay * ph)), int(round((ax + aw) * pw)), int(round((ay + ah) * ph)))
+    size = (max(1, box[2] - box[0]), max(1, box[3] - box[1]))
+
+    photo = fit_photo(im, size, product.get("crop", "center"), manual_crop, product.get("fit_background"))
+    photo = adjust(photo, adj)
+    canvas.paste(photo, box[:2])
+
+    if template_rel:
+        t = load_template(Path(base_dir) / template_rel if not os.path.isabs(template_rel) else Path(template_rel), (pw, ph))
+        if t is not None:
+            canvas.paste(t, (0, 0), t)
+        else:
+            log.warning("template not found: %s", template_rel)
+
+    text_cfg = product.get("text") or {}
+    if text_cfg.get("enabled"):
+        draw_text(canvas, render_text(text_cfg, event), text_cfg.get("area", [0, 0.9, 1, 0.1]),
+                  float(text_cfg.get("size_pt", 10)), int(product["dpi"]), text_cfg.get("color", "#ffffff"))
+    return canvas
+
+
+def save_outputs(img: Image.Image, processed: Path, thumb: Path, dpi: int) -> None:
+    processed.parent.mkdir(parents=True, exist_ok=True)
+    thumb.parent.mkdir(parents=True, exist_ok=True)
+    tmp = processed.with_suffix(".tmp.jpg")
+    img.save(tmp, "JPEG", quality=95, dpi=(dpi, dpi), subsampling=0)
+    os.replace(tmp, processed)
+    t = img.copy()
+    t.thumbnail((480, 480))
+    t.save(thumb, "JPEG", quality=82)
+
+
+def make_preview(src: Path, dest: Path, max_side: int = 1400) -> None:
+    """Rotated, smaller copy of the original for the crop editor."""
+    im = open_oriented(src, need_px=max_side)
+    im.thumbnail((max_side, max_side), Image.LANCZOS)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    im.save(dest, "JPEG", quality=85)
+
+
+# ---------------------------------------------------------------------------
+# sheet layout
+# ---------------------------------------------------------------------------
+def sheet_slots(product: dict) -> int:
+    cols, rows = product["sheet"]["layout"]
+    return int(cols) * int(rows)
+
+
+def compose_sheet(pieces: list[Path | None], product: dict) -> Image.Image:
+    """Arrange finished pieces on one sheet. `None` leaves a slot empty."""
+    dpi = int(product["dpi"])
+    sw, sh = (inches_to_px(v, dpi) for v in product["sheet"]["size_in"])
+    cols, rows = (int(v) for v in product["sheet"]["layout"])
+    gap = inches_to_px(product["sheet"].get("gap_in", 0), dpi)
+    cw, ch = (inches_to_px(v, dpi) for v in product["size_in"])
+    sheet = Image.new("RGB", (sw, sh), (255, 255, 255))
+    total_w = cols * cw + (cols - 1) * gap
+    total_h = rows * ch + (rows - 1) * gap
+    ox = (sw - total_w) // 2
+    oy = (sh - total_h) // 2
+    cells = []
+    for r in range(rows):
+        for c in range(cols):
+            cells.append((ox + c * (cw + gap), oy + r * (ch + gap)))
+    for (x, y), piece in zip(cells, pieces):
+        if piece is None:
+            continue
+        im = Image.open(piece)
+        im.load()
+        if (im.width > im.height) != (cw > ch) and cw != ch:
+            im = im.rotate(90, expand=True)
+        if im.size != (cw, ch):
+            im = ImageOps.fit(im, (cw, ch), Image.LANCZOS)
+        sheet.paste(im.convert("RGB"), (x, y))
+    if product["sheet"].get("cut_marks"):
+        d = ImageDraw.Draw(sheet)
+        grey = (170, 170, 170)
+        mark = max(12, dpi // 12)
+        xs = sorted({x for x, _ in cells} | {x + cw for x, _ in cells})
+        ys = sorted({y for _, y in cells} | {y + ch for _, y in cells})
+        for x in xs:  # short marks at the top and bottom edges, outside the photos when possible
+            d.line([(x, 0), (x, max(mark, oy - 2))], fill=grey, width=2)
+            d.line([(x, sh - max(mark, oy - 2)), (x, sh)], fill=grey, width=2)
+        for y in ys:
+            d.line([(0, y), (max(mark, ox - 2), y)], fill=grey, width=2)
+            d.line([(sw - max(mark, ox - 2), y), (sw, y)], fill=grey, width=2)
+    return sheet
+
+
+# ---------------------------------------------------------------------------
+# sample frame so the app looks good on first start
+# ---------------------------------------------------------------------------
+def make_sample_frame(dest: Path, product: dict, title: str = "") -> None:
+    pw, ph = (inches_to_px(v, product["dpi"]) for v in product["size_in"])
+    frame = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+    d = ImageDraw.Draw(frame)
+    ax, ay, aw, ah = product.get("photo_area") or [0, 0, 1, 1]
+    hole = (int(ax * pw), int(ay * ph), int((ax + aw) * pw), int((ay + ah) * ph))
+    navy = (24, 33, 72, 255)
+    gold = (212, 175, 55, 255)
+    d.rectangle([0, 0, pw, ph], fill=navy)
+    d.rectangle(hole, fill=(0, 0, 0, 0))
+    w = max(3, pw // 120)
+    d.rectangle([hole[0] - w, hole[1] - w, hole[2] + w - 1, hole[3] + w - 1], outline=gold, width=w)
+    d.rectangle([w, w, pw - w - 1, ph - w - 1], outline=gold, width=max(2, w // 2))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    frame.save(dest, "PNG")

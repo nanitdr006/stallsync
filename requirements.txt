@@ -1,0 +1,14 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+watchdog>=4.0
+pyftpdlib>=1.5.9
+Pillow>=10.1
+PyYAML>=6.0
+qrcode[pil]>=7.4
+# Face-centred auto crop (optional but recommended; app falls back to centre crop without it)
+opencv-python-headless>=4.8
+# Windows printing
+pywin32>=306; sys_platform == "win32"
+# HEIC photos from some Android phones (optional)
+pillow-heif>=0.16

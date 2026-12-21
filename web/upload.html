@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Send photos</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e8eaf0; --muted:#9098a9; --accent:#4f8cff; --ok:#2fbf71; --bad:#ef4f5a; --warn:#f2a93b; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, Roboto, "Segoe UI", sans-serif; padding: 16px 16px 40px; max-width: 560px; margin: auto; }
+  h1 { font-size: 20px; margin: 4px 0 2px; } .muted { color: var(--muted); font-size: 14px; }
+  .name { display: flex; gap: 8px; align-items: center; margin: 14px 0; }
+  .name input { flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 16px; }
+  .big { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 22px; margin: 10px 0; border-radius: 14px;
+    font-size: 19px; font-weight: 700; border: 0; color: #fff; background: var(--accent); cursor: pointer; }
+  .big.alt { background: #262b36; }
+  .big input { display: none; }
+  .status { display: flex; justify-content: space-between; margin: 16px 0 8px; font-size: 14px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); margin-right: 6px; }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+  .list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .item { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
+  .item img { width: 100%; height: 100%; object-fit: cover; }
+  .item .st { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 6px; font-size: 12px; font-weight: 600; background: rgba(0,0,0,.65); }
+  .item .bar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); transition: width .2s; }
+  .item.done .st { color: var(--ok); } .item.fail .st { color: var(--warn); }
+  .off { padding: 12px; border-radius: 10px; background: #3a1d22; border: 1px solid var(--bad); margin: 10px 0; }
+</style>
+</head>
+<body>
+  <h1 id="title">Send photos to print</h1>
+  <div class="muted">Photos go straight to the stall laptop over Wi-Fi. No internet needed.</div>
+
+  <div class="name"><span class="muted">Your name</span><input id="device" placeholder="e.g. Ravi" maxlength="24" autocomplete="off"></div>
+  <div class="off" id="off" hidden>Phone upload is turned off at the stall.</div>
+
+  <label class="big">📷 Take a photo<input type="file" id="cam" accept="image/*" capture="environment"></label>
+  <label class="big alt">🖼️ Choose from gallery<input type="file" id="pick" accept="image/*" multiple></label>
+
+  <div class="status"><span><span class="dot" id="dot"></span><span id="conn">Checking connection…</span></span><span id="summary" class="muted"></span></div>
+  <div class="list" id="list"></div>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+let CFG = { max_side: 2400, quality: 0.9 };
+const items = []; // {key, blob, name, state, tries, el}
+let uploading = 0;
+const MAX_PARALLEL = 2;
+
+/* --- offline-safe queue in IndexedDB, so photos survive a reload or a Wi-Fi drop --- */
+let dbp = new Promise((res, rej) => {
+  const r = indexedDB.open("stallsync-upload", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("q", { keyPath: "key" });
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+}).catch(() => null);
+async function store(op, val) {
+  const db = await dbp; if (!db) return;
+  return new Promise((res) => { const t = db.transaction("q", "readwrite"); const s = t.objectStore("q");
+    const r = op === "put" ? s.put(val) : op === "del" ? s.delete(val) : s.getAll(); r.onsuccess = () => res(r.result); r.onerror = () => res(null); });
+}
+
+$("#device").value = localStorage.getItem("device") || "";
+$("#device").onchange = () => localStorage.setItem("device", $("#device").value.trim());
+
+async function loadConfig() {
+  try {
+    const r = await fetch("/api/upload/config", { cache: "no-store" });
+    CFG = await r.json();
+    $("#title").textContent = CFG.event ? `${CFG.event}: send photos` : "Send photos to print";
+    $("#off").hidden = CFG.enabled !== false;
+    setConn(true);
+  } catch (e) { setConn(false); }
+}
+function setConn(ok) { $("#dot").className = "dot " + (ok ? "ok" : "bad"); $("#conn").textContent = ok ? "Connected to stall" : "Not connected: join the stall Wi-Fi"; }
+
+/* shrink on the phone: a magnet needs ~1000 px, sending 12 MP wastes seconds */
+function shrink(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const max = CFG.max_side || 2400;
+      const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      if (scale === 1 && file.type === "image/jpeg") { URL.revokeObjectURL(url); return resolve(file); }
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); // browsers apply EXIF rotation here
+      URL.revokeObjectURL(url);
+      c.toBlob((b) => resolve(b || file), "image/jpeg", CFG.quality || 0.9);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); }; // e.g. HEIC: send as is
+    img.src = url;
+  });
+}
+
+function addTile(it) {
+  const el = document.createElement("div");
+  el.className = "item";
+  el.innerHTML = `<img alt=""><div class="bar" style="width:0"></div><div class="st">Waiting…</div>`;
+  el.querySelector("img").src = URL.createObjectURL(it.blob);
+  $("#list").prepend(el);
+  it.el = el;
+}
+function setTile(it, text, cls, pct) {
+  if (!it.el) return;
+  it.el.className = "item " + (cls || "");
+  it.el.querySelector(".st").textContent = text;
+  it.el.querySelector(".bar").style.width = (pct || 0) + "%";
+  const done = items.filter((x) => x.state === "done").length;
+  $("#summary").textContent = `${done}/${items.length} sent`;
+}
+
+async function onFiles(files) {
+  if (!$("#device").value.trim()) { $("#device").focus(); }
+  for (const f of files) {
+    const blob = await shrink(f);
+    const name = (f.name || "photo.jpg").replace(/\.(heic|heif|png|webp)$/i, blob.type === "image/jpeg" ? ".jpg" : "$&");
+    const it = { key: Date.now() + "-" + Math.random().toString(36).slice(2), blob, name, state: "queued", tries: 0 };
+    items.push(it); addTile(it);
+    await store("put", { key: it.key, blob, name });
+  }
+  pump();
+}
+$("#cam").onchange = (e) => { onFiles([...e.target.files]); e.target.value = ""; };
+$("#pick").onchange = (e) => { onFiles([...e.target.files]); e.target.value = ""; };
+
+function send(it) {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData();
+    fd.append("device", localStorage.getItem("device") || $("#device").value.trim() || "phone");
+    fd.append("files", it.blob, it.name);
+    const x = new XMLHttpRequest();
+    x.open("POST", "/api/upload");
+    x.timeout = 60000;
+    x.upload.onprogress = (e) => e.lengthComputable && setTile(it, `Sending ${Math.round((e.loaded / e.total) * 100)}%`, "", (e.loaded / e.total) * 100);
+    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve(JSON.parse(x.responseText)) : reject(new Error(x.status === 403 ? "Upload is off" : "Server error " + x.status)));
+    x.onerror = () => reject(new Error("No connection"));
+    x.ontimeout = () => reject(new Error("Timed out"));
+    x.send(fd);
+  });
+}
+
+async function pump() {
+  while (uploading < MAX_PARALLEL) {
+    const it = items.find((x) => x.state === "queued");
+    if (!it) return;
+    it.state = "sending"; uploading++;
+    send(it).then(async (r) => {
+      const res = r.results && r.results[0];
+      it.state = "done";
+      setTile(it, res && res.duplicate ? "✓ Already sent" : "✓ Sent", "done", 100);
+      await store("del", it.key); setConn(true);
+    }).catch((err) => {
+      it.tries++; it.state = "retry";
+      const wait = Math.min(30, 2 ** Math.min(it.tries, 5));
+      setTile(it, `${err.message}. Retrying in ${wait}s`, "fail", 0); setConn(false);
+      setTimeout(() => { it.state = "queued"; pump(); }, wait * 1000);
+    }).finally(() => { uploading--; pump(); });
+  }
+}
+
+(async () => {
+  await loadConfig();
+  const saved = (await store("all")) || [];
+  for (const s of saved) { const it = { key: s.key, blob: s.blob, name: s.name, state: "queued", tries: 0 }; items.push(it); addTile(it); }
+  pump();
+  setInterval(loadConfig, 10000);
+  window.addEventListener("online", pump);
+})();
+</script>
+</body>
+</html>

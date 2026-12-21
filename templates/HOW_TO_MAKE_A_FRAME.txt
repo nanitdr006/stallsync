@@ -1,0 +1,13 @@
+Frame templates
+===============
+A frame is a PNG picture the same shape as one magnet (for 2x3 in at 300 dpi: 600 x 900 pixels).
+Make the place where the photo shows TRANSPARENT (Photoshop, Canva, Photopea: export PNG with transparency).
+
+Then in StallSync > Settings > Product:
+  1. "Frame template" > Choose File > pick your PNG
+  2. "Photo area": x, y, width, height of the transparent window as parts of 1
+     e.g. a window starting 6% from the left, 5% from the top, 88% wide, 78% high = 0.06, 0.05, 0.88, 0.78
+  3. Text area / colour if you want the event name printed on the frame.
+  4. Save, then "Apply to waiting photos".
+
+sample_frame_2x3.png is an example (navy + gold) made by StallSync.

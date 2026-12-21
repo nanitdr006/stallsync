@@ -1,0 +1,105 @@
+# StallSync settings - fully commented reference.
+# config.yaml is the live file. The dashboard Settings page rewrites config.yaml
+# (comments are dropped there), so keep this file as your guide.
+# Paths are relative to the folder of config.yaml.
+
+event:
+  name: "My Event"                 # shown on magnets when text is on
+  folder: "events/my_event"        # every event gets its own folder (photos, sheets, database)
+  date_text: ""                    # empty = today's date
+
+network:                           # optional: shows a "join Wi-Fi" QR code on the dashboard
+  wifi_ssid: "STALL-NET"
+  wifi_password: ""
+
+server:
+  port: 8080
+  open_browser: true
+
+sources:
+  # USB tethering: set Canon EOS Utility / digiCamControl to save into this folder.
+  # Syncthing from phones can also sync into a sub folder here (one sub folder per phone).
+  hot_folders:
+    - "hotfolder"
+  recursive: true
+  ftp:                             # Canon camera Wi-Fi "FTP transfer"
+    enabled: true
+    port: 2121
+    passive_ports: [60000, 60050]
+    users:                         # one login per camera, the name shows on the dashboard
+      cam1: "1234"
+      cam2: "5678"
+  upload:                          # phone upload page: http://<laptop-ip>:8080/up
+    enabled: true
+    max_side: 2400                 # phones shrink photos to this before sending (faster)
+    jpeg_quality: 90
+  extensions: [".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"]
+
+active_product: magnet_2x3
+
+products:
+  magnet_2x3:
+    label: "Magnet 2x3 in (4 per 4x6 sheet)"
+    size_in: [2, 3]                # width x height of one magnet, in inches
+    dpi: 300
+    crop: face_center              # face_center | center | fit (no crop, adds border)
+    match_orientation: false       # true = landscape photos become landscape pieces
+    fit_background: "#ffffff"
+    template: "templates/sample_frame_2x3.png"   # PNG frame with a transparent photo window, "" = none
+    template_landscape: ""         # frame for landscape pieces (only used with match_orientation)
+    photo_area: [0.06, 0.05, 0.88, 0.78]         # where the photo goes: x, y, width, height (0..1)
+    text:
+      enabled: true
+      content: "{event}"           # you can use {event} and {date}
+      area: [0.0, 0.84, 1.0, 0.14] # x, y, width, height (0..1) of the text box
+      size_pt: 9
+      color: "#ffffff"
+    sheet:
+      size_in: [4, 6]              # paper loaded in the printer
+      layout: [2, 2]               # columns x rows
+      gap_in: 0.0
+      cut_marks: true
+
+  magnet_2_5x3_5:
+    label: "Magnet 2.5x3.5 in (2 per 6x4 sheet)"
+    size_in: [2.5, 3.5]
+    dpi: 300
+    crop: face_center
+    match_orientation: false
+    fit_background: "#ffffff"
+    template: ""
+    template_landscape: ""
+    photo_area: [0, 0, 1, 1]
+    text: {enabled: false, content: "{event} | {date}", area: [0, 0.9, 1, 0.1], size_pt: 9, color: "#ffffff"}
+    sheet: {size_in: [6, 4], layout: [2, 1], gap_in: 0.3, cut_marks: true}
+
+  photo_4x6:
+    label: "Photo 4x6 in (1 per sheet)"
+    size_in: [4, 6]
+    dpi: 300
+    crop: face_center
+    match_orientation: true
+    fit_background: "#ffffff"
+    template: ""
+    template_landscape: ""
+    photo_area: [0, 0, 1, 1]
+    text: {enabled: false, content: "{event} | {date}", area: [0, 0.92, 1, 0.08], size_pt: 12, color: "#ffffff"}
+    sheet: {size_in: [4, 6], layout: [1, 1], gap_in: 0.0, cut_marks: false}
+
+adjust:
+  preset: none                     # none | indoor | outdoor | warm | vivid | bw
+  brightness: 1.0
+  contrast: 1.0
+  saturation: 1.0
+  sharpness: 1.0
+
+print:
+  mode: auto                       # auto = print when ready, approve = operator presses Print
+  backend: auto                    # auto | windows | cups | folder (folder = save sheets, do not print)
+  printer: ""                      # empty = Windows default printer
+  copies: 1                        # magnets per photo in auto mode
+  batch_wait_sec: 15               # wait to fill the sheet, then print whatever is there
+  scale: fill                      # fill = edge to edge, fit = inside the printable area
+
+processing:
+  workers: 3

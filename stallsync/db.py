@@ -1,0 +1,158 @@
+"""SQLite storage for one event (lives inside the event folder)."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sha1 TEXT UNIQUE,
+    source TEXT,
+    orig_name TEXT,
+    orig_path TEXT,
+    processed_path TEXT,
+    thumb_path TEXT,
+    status TEXT,            -- received, processing, ready, queued, printed, rejected, error
+    error TEXT,
+    product TEXT,
+    crop TEXT,              -- JSON [x, y, w, h] 0..1 of the rotated original, null = auto
+    prints INTEGER DEFAULT 0,
+    created REAL,
+    processed_at REAL,
+    printed_at REAL
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product TEXT,
+    photo_ids TEXT,         -- JSON list, one entry per slot on the sheet
+    sheet_path TEXT,
+    status TEXT,            -- pending, printing, done, error
+    error TEXT,
+    created REAL,
+    finished REAL
+);
+CREATE TABLE IF NOT EXISTS devices (
+    source TEXT PRIMARY KEY,
+    last_seen REAL,
+    count INTEGER DEFAULT 0
+);
+"""
+
+
+class DB:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(str(self.path), check_same_thread=False, isolation_level=None)
+        self.conn.row_factory = sqlite3.Row
+        self.lock = threading.RLock()
+        with self.lock:
+            self.conn.execute("PRAGMA journal_mode=WAL")
+            self.conn.execute("PRAGMA synchronous=NORMAL")
+            self.conn.executescript(SCHEMA)
+        if self.meta("event_start") is None:
+            self.set_meta("event_start", str(time.time()))
+
+    # ---- generic -----------------------------------------------------
+    def q(self, sql: str, args=()) -> list[dict]:
+        with self.lock:
+            return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
+
+    def one(self, sql: str, args=()) -> dict | None:
+        rows = self.q(sql, args)
+        return rows[0] if rows else None
+
+    def x(self, sql: str, args=()) -> int:
+        with self.lock:
+            cur = self.conn.execute(sql, args)
+            return cur.lastrowid
+
+    def meta(self, key: str):
+        r = self.one("SELECT value FROM meta WHERE key=?", (key,))
+        return r["value"] if r else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        self.x("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)", (key, value))
+
+    # ---- photos ------------------------------------------------------
+    def add_photo(self, sha1: str, source: str, orig_name: str, product: str) -> int | None:
+        """Insert a new photo. Returns None if this exact file was already received."""
+        with self.lock:
+            try:
+                return self.x(
+                    "INSERT INTO photos(sha1, source, orig_name, status, product, created) "
+                    "VALUES(?, ?, ?, 'received', ?, ?)",
+                    (sha1, source, orig_name, product, time.time()),
+                )
+            except sqlite3.IntegrityError:
+                return None
+
+    def photo(self, pid: int) -> dict | None:
+        r = self.one("SELECT * FROM photos WHERE id=?", (pid,))
+        if r and r.get("crop"):
+            r["crop"] = json.loads(r["crop"])
+        return r
+
+    def update_photo(self, pid: int, **fields) -> None:
+        if "crop" in fields and fields["crop"] is not None and not isinstance(fields["crop"], str):
+            fields["crop"] = json.dumps(fields["crop"])
+        cols = ", ".join(f"{k}=?" for k in fields)
+        self.x(f"UPDATE photos SET {cols} WHERE id=?", (*fields.values(), pid))
+
+    def photos(self, limit: int = 300, status: str | None = None) -> list[dict]:
+        if status:
+            return self.q("SELECT * FROM photos WHERE status=? ORDER BY id DESC LIMIT ?", (status, limit))
+        return self.q("SELECT * FROM photos ORDER BY id DESC LIMIT ?", (limit,))
+
+    # ---- devices -----------------------------------------------------
+    def device_seen(self, source: str) -> None:
+        self.x(
+            "INSERT INTO devices(source, last_seen, count) VALUES(?, ?, 1) "
+            "ON CONFLICT(source) DO UPDATE SET last_seen=excluded.last_seen, count=count+1",
+            (source, time.time()),
+        )
+
+    def devices(self) -> list[dict]:
+        return self.q("SELECT * FROM devices ORDER BY last_seen DESC")
+
+    # ---- jobs --------------------------------------------------------
+    def add_job(self, product: str, photo_ids: list[int]) -> int:
+        return self.x(
+            "INSERT INTO jobs(product, photo_ids, status, created) VALUES(?, ?, 'pending', ?)",
+            (product, json.dumps(photo_ids), time.time()),
+        )
+
+    def job(self, jid: int) -> dict | None:
+        r = self.one("SELECT * FROM jobs WHERE id=?", (jid,))
+        if r:
+            r["photo_ids"] = json.loads(r["photo_ids"])
+        return r
+
+    def update_job(self, jid: int, **fields) -> None:
+        cols = ", ".join(f"{k}=?" for k in fields)
+        self.x(f"UPDATE jobs SET {cols} WHERE id=?", (*fields.values(), jid))
+
+    def jobs(self, limit: int = 30) -> list[dict]:
+        rows = self.q("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,))
+        for r in rows:
+            r["photo_ids"] = json.loads(r["photo_ids"])
+        return rows
+
+    def stats(self) -> dict:
+        s = self.one(
+            "SELECT COUNT(*) AS received,"
+            " SUM(status='printed') AS printed_photos,"
+            " SUM(status='rejected') AS rejected,"
+            " SUM(status IN ('ready')) AS waiting,"
+            " AVG(CASE WHEN processed_at IS NOT NULL THEN processed_at-created END) AS avg_process_sec,"
+            " AVG(CASE WHEN printed_at IS NOT NULL THEN printed_at-created END) AS avg_to_print_sec"
+            " FROM photos"
+        ) or {}
+        j = self.one("SELECT COUNT(*) AS sheets FROM jobs WHERE status='done'") or {}
+        s.update(j)
+        return {k: (v or 0) for k, v in s.items()}
