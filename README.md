@@ -176,11 +176,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest httpx
 .venv/bin/python -m stallsync --smoke-test r.json   # whole-app self-test (on Windows also prints to Microsoft Print to PDF)
 ```
 
-**Releasing a new version:** bump `__version__` in `stallsync/__init__.py`, commit, then push a tag with the same number:
-
-```bash
-git tag v3.0.1 && git push origin v3.0.1
-```
+**Releasing a new version:** bump `__version__` in `stallsync/__init__.py` and push to `main`. If that version has no release yet, the build publishes it (pushing a `v*` tag works too).
 
 GitHub Actions (`.github/workflows/build.yml`) runs the tests on Linux and Windows, builds `StallSync.exe` with PyInstaller
 (`packaging/stallsync.spec`), self-tests it, builds the installer with Inno Setup (`packaging/installer.iss`), installs it silently

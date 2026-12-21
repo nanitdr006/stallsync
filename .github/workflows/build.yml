@@ -1,6 +1,7 @@
-# Tests every push. On a version tag (v3.0.0, v3.1.0, ...) it also builds the Windows
-# installer and publishes it as a GitHub Release - that is what the app's
-# "Update" button downloads.
+# Tests every push and builds the Windows installer. When main (or a v* tag) has a
+# version (stallsync/__init__.py) that has no GitHub Release yet, it publishes
+# StallSync-Setup-<version>.exe as release v<version> - that is what the app's
+# "Update" button downloads. To release: bump __version__ and push to main.
 name: build
 
 on:
@@ -41,12 +42,23 @@ jobs:
       - run: pip install -r requirements.txt pytest httpx pyinstaller
       - run: python -m pytest -q
 
-      - name: Check tag matches the app version
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Version and release check
+        id: ver
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $v = (python -c "import stallsync; print(stallsync.__version__)").Trim()
-          if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} does not match stallsync.__version__ $v" }
+          if ("${{ github.ref_type }}" -eq "tag" -and "v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} does not match stallsync.__version__ $v" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          $publish = "false"
+          if ("${{ github.event_name }}" -eq "push" -and ("${{ github.ref }}" -eq "refs/heads/main" -or "${{ github.ref_type }}" -eq "tag")) {
+            gh release view "v$v" --repo "${{ github.repository }}" *> $null
+            if ($LASTEXITCODE -ne 0) { $publish = "true" }
+            $global:LASTEXITCODE = 0
+          }
+          "publish=$publish" >> $env:GITHUB_OUTPUT
+          Write-Host "version $v, publish release: $publish"
 
       - name: Install Inno Setup
         shell: pwsh
@@ -88,10 +100,11 @@ jobs:
             smoke-*.json
 
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.ver.outputs.publish == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $v = "${{ steps.ver.outputs.version }}"
           $setup = Get-ChildItem dist\StallSync-Setup-*.exe | Select-Object -First 1
-          gh release create "${{ github.ref_name }}" $setup.FullName --title "StallSync ${{ github.ref_name }}" --generate-notes
+          gh release create "v$v" $setup.FullName --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "StallSync $v" --generate-notes
