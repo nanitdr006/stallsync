@@ -225,3 +225,8 @@ def test_smoke_test_runs(tmp_path):
     assert smoke_test(str(out)) == 0
     res = json.loads(out.read_text())
     assert res["ok"] and res["checks"]["ping"]["app"] == "stallsync"
+
+
+def test_face_model_available_when_opencv_installed():
+    pytest.importorskip("cv2")
+    assert imaging.HAVE_CV2, "OpenCV is installed but has no face model (OpenCV 5 dropped it): keep opencv < 5"

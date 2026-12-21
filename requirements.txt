@@ -7,7 +7,7 @@ Pillow>=10.1
 PyYAML>=6.0
 qrcode[pil]>=7.4
 # Face-centred auto crop (optional but recommended; app falls back to centre crop without it)
-opencv-python-headless>=4.8
+opencv-python-headless>=4.8,<5  # 5.x no longer ships the face model
 # Windows printing
 pywin32>=306; sys_platform == "win32"
 # HEIC photos from some Android phones (optional)
