@@ -126,3 +126,20 @@ legend { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space
 .crop-tools input[type=range] { flex: 1; min-width: 160px; }
 .field .inline input[type=number] { padding: 6px 6px; -moz-appearance: textfield; appearance: textfield; }
 .field .inline input[type=number]::-webkit-inner-spin-button, .field .inline input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* phase 2 */
+.linkish { background: none; border: 0; padding: 4px 6px; color: var(--muted); text-align: left; }
+.linkish:hover { background: var(--panel2); color: var(--text); }
+.linkish::after { content: " ▾"; font-size: 11px; }
+.chips { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.chips .chip { cursor: pointer; }
+.chips .chip.paused { border-color: var(--bad); background: #3a1d22; }
+.chip .busy { color: var(--accent); font-size: 12px; }
+.card .actions select { flex: 1; min-width: 0; padding: 5px 6px; }
+.checklist { display: flex; flex-direction: column; gap: 6px; max-height: 160px; overflow: auto; padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); }
+.checklist label { color: var(--text) !important; font-size: 13px !important; display: flex; gap: 6px; align-items: center; }
+.event-row { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); }
+.event-row.current { border-color: var(--accent); }
+.tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; }
+#productSel { max-width: 230px; }

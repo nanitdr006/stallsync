@@ -85,24 +85,31 @@ From then on, every photo the phone takes lands in the hot folder and prints. On
 ## 6. Printer
 
 1. Install the printer driver. In **Windows → Printers → (your printer) → Printing preferences**, set paper to **4x6 / 6x4** and borderless if available.
-2. In StallSync **Settings → Printer**, pick it (or leave it on the Windows default).
-3. Print a test sheet: set mode to **Approve**, press **Print** on one photo, then **Print sheet now**.
-4. **Scale**: *Fill* prints edge to edge. If the sides are cut off, choose *Fit*.
+2. In StallSync **Settings → Printers**, tick it (or leave the Windows default ticked).
+3. **Two or more printers:** tick them all. Each sheet goes to whichever printer is free, so 2 printers print about twice as many sheets. If one runs out of paper or ribbon, the others keep going.
+4. Print a test sheet: set mode to **Approve**, press **Print** on one photo, then **Print sheet now**.
+5. **Scale**: *Fill* prints edge to edge. If the sides are cut off, choose *Fit*.
 
 ## 7. Using it at the event
 
 | Control | What it does |
 |---|---|
 | **Auto print / Approve** | Auto prints every photo as soon as it's ready. Approve waits for you to press **Print** (waiting photos glow orange and beep). |
-| Product dropdown | Magnet 2×3 (4 per sheet), 2.5×3.5 (2 per sheet), Photo 4×6. Add your own in `config.yaml`. |
-| **Sheet 2/4 · prints in 12s** | Pieces waiting to fill a sheet. After *batch wait* seconds it prints anyway. **Print sheet now** prints at once. |
+| Product dropdown (top) | What **new** photos are made as: Magnet 2×3 (4 per sheet), 2.5×3.5 (2 per sheet), Photo 4×6. Add your own in `config.yaml`. |
+| Size dropdown on a photo (2×3 ▾) | Print **this** photo as another product, for example a 4×6 print for one customer. |
+| **2×3 2/4 · 12s** | Pieces waiting to fill a sheet, one counter per product. After *batch wait* seconds the sheet prints anyway. **Print sheet now** prints them all at once. |
 | − 1 + / Print | How many magnets of that photo |
 | **Crop** | Drag and zoom the crop, then **Save & print** |
 | ✕ | Reject (never printed). **Undo** brings it back. |
-| Printer chip | Green = ready, red = problem (paper or ribbon out, offline). On a printer error, printing **pauses**. Fix it, then press **Retry** on the failed sheet. |
+| Printer chips | One per printer. Green = ready, red = problem (paper or ribbon out, offline). **Click a chip to pause or resume that printer** (for example to change the ribbon). If a printer fails, only that printer pauses and its sheet goes back to the queue: another printer prints it, or the same one after you fix it and click its chip to resume. Nothing is lost. |
+| **Pause** | Stops all printers. |
 | Recent sheets | Click a thumbnail to see exactly what was printed. |
+| **Sales** box | Pieces printed and the amount, per product. **Download report (CSV)** opens in Excel: one row per photo plus a total. Set prices in Settings → Product. |
+| **Lock** | Shown when a dashboard PIN is set. Locks this browser until the PIN is typed again. |
 
-**New event:** change `event.folder` in `config.yaml` (for example `events/2026-12-24_sharma_wedding`) and restart. Each event keeps its own photos, sheets and history.
+**New event:** click the **event name** at the top left → **Events** → type a name → **Start new event**. Photos, sheets and sales start from zero. Every earlier event is listed there too: click **Open** to go back to one, for example to reprint. Each event keeps its own folder under `events/`. Switch only when no one is shooting.
+
+**Dashboard PIN:** if customers can join your Wi-Fi, set a PIN in Settings → Event. Then the dashboard, photos and settings need the PIN, but phones can still open the upload page (`/up`) without it.
 
 **Event folder contents:** `originals/` (untouched camera files), `processed/` (one magnet each), `sheets/` (what was printed), `stallsync.db`, `stallsync.log`.
 
@@ -134,13 +141,16 @@ Everything is in **Settings** on the dashboard or in `config.yaml`. `config.exam
 | Photo appears twice | It can't: identical files are detected and ignored. |
 | Printer chip is orange "Save-only mode" | pywin32 is missing (run `install.bat` again) or `print.backend` is `folder`. |
 | Print is cut at the edges | Settings → Scale → *Fit*, or set borderless in the printer preferences. |
-| Old photos printed when starting | Only photos newer than the first start of this event folder are picked up. Use a new `event.folder` for each event. |
+| Old photos printed when starting | Only photos newer than the start of the event are picked up. Start a new event (Events) for each function. |
+| A printer chip stays red but the printer works | Some drivers report "offline" wrongly. Untick **Check the printer is ready before each sheet** in Settings, then click the chip to resume. |
+| Forgot the dashboard PIN | Open `config.yaml`, set `dashboard_pin: ""`, and restart StallSync. |
+| Sales amount is 0 | Set **Price per piece** in Settings → Product, for each product. |
 
 ## For developers
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest httpx
-.venv/bin/python -m pytest -q tests    # 7 end-to-end tests: hot folder, FTP, phone upload, crop, printer error and retry
+.venv/bin/python -m pytest -q tests    # 12 end-to-end tests: hot folder, FTP, phone upload, crop, printer failover, events, PIN, report
 .venv/bin/python -m stallsync           # run (backend "folder" on Linux/macOS without a printer)
 ```
 
@@ -148,4 +158,9 @@ Code layout: `stallsync/ingest.py` (hot folder and processing), `ftp_server.py`,
 `printqueue.py` (batching, pause, retry), `printing.py` (Windows / CUPS / folder), `server.py` (API and WebSocket),
 `web/` (dashboard and phone page).
 
-**Coming in later phases:** a native Android auto-upload app, a customer QR gallery, a drag-and-drop frame designer, sales reports, and cloud sync when internet is available.
+## Version history
+
+- **2.0 (Phase 2):** several printers with automatic failover, product per photo, Events (start or switch events from the dashboard), dashboard PIN, Sales box and CSV report.
+- **1.0 (Phase 1):** hot folder, camera FTP, phone upload page, crop/frame/text, sheet layout, print queue, live dashboard.
+
+**Next phase (3):** a native Android auto-upload app, a customer QR gallery (customers pick their own photos), a drag-and-drop frame designer, and cloud sync when internet is available.

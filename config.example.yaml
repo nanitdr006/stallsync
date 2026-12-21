@@ -5,7 +5,7 @@
 
 event:
   name: "My Event"                 # shown on magnets when text is on
-  folder: "events/my_event"        # every event gets its own folder (photos, sheets, database)
+  folder: "events/my_event"        # every event gets its own folder. Use Events on the dashboard to start a new one.
   date_text: ""                    # empty = today's date
 
 network:                           # optional: shows a "join Wi-Fi" QR code on the dashboard
@@ -15,6 +15,10 @@ network:                           # optional: shows a "join Wi-Fi" QR code on t
 server:
   port: 8080
   open_browser: true
+  dashboard_pin: ""                # e.g. "2468": the dashboard asks for it. Phones never need it.
+
+report:
+  currency: "₹"                    # shown in the Sales box and the CSV report
 
 sources:
   # USB tethering: set Canon EOS Utility / digiCamControl to save into this folder.
@@ -40,6 +44,7 @@ active_product: magnet_2x3
 products:
   magnet_2x3:
     label: "Magnet 2x3 in (4 per 4x6 sheet)"
+    price: 0                       # price per piece, for the Sales report
     size_in: [2, 3]                # width x height of one magnet, in inches
     dpi: 300
     crop: face_center              # face_center | center | fit (no crop, adds border)
@@ -62,6 +67,7 @@ products:
 
   magnet_2_5x3_5:
     label: "Magnet 2.5x3.5 in (2 per 6x4 sheet)"
+    price: 0
     size_in: [2.5, 3.5]
     dpi: 300
     crop: face_center
@@ -75,6 +81,7 @@ products:
 
   photo_4x6:
     label: "Photo 4x6 in (1 per sheet)"
+    price: 0
     size_in: [4, 6]
     dpi: 300
     crop: face_center
@@ -96,7 +103,9 @@ adjust:
 print:
   mode: auto                       # auto = print when ready, approve = operator presses Print
   backend: auto                    # auto | windows | cups | folder (folder = save sheets, do not print)
-  printer: ""                      # empty = Windows default printer
+  printers: [""]                   # one or more printers, e.g. ["DNP DS620 #1", "DNP DS620 #2"]
+                                   # "" = Windows default printer. Sheets go to whichever printer is free.
+  check_status: true               # ask Windows if the printer is ready before each sheet
   copies: 1                        # magnets per photo in auto mode
   batch_wait_sec: 15               # wait to fill the sheet, then print whatever is there
   scale: fill                      # fill = edge to edge, fit = inside the printable area

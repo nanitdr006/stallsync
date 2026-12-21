@@ -25,7 +25,12 @@ DEFAULTS: dict = {
         "wifi_ssid": "",
         "wifi_password": "",
     },
-    "server": {"port": 8080, "open_browser": True},
+    "server": {
+        "port": 8080,
+        "open_browser": True,
+        "dashboard_pin": "",  # empty = no PIN. Phones can always use the upload page.
+    },
+    "report": {"currency": "₹"},
     "sources": {
         "hot_folders": ["hotfolder"],
         "recursive": True,
@@ -42,6 +47,7 @@ DEFAULTS: dict = {
     "products": {
         "magnet_2x3": {
             "label": "Magnet 2x3 in (4 per 4x6 sheet)",
+            "price": 0,
             "size_in": [2, 3],
             "dpi": 300,
             "crop": "face_center",
@@ -61,6 +67,7 @@ DEFAULTS: dict = {
         },
         "magnet_2_5x3_5": {
             "label": "Magnet 2.5x3.5 in (2 per 6x4 sheet)",
+            "price": 0,
             "size_in": [2.5, 3.5],
             "dpi": 300,
             "crop": "face_center",
@@ -75,6 +82,7 @@ DEFAULTS: dict = {
         },
         "photo_4x6": {
             "label": "Photo 4x6 in (1 per sheet)",
+            "price": 0,
             "size_in": [4, 6],
             "dpi": 300,
             "crop": "face_center",
@@ -98,7 +106,8 @@ DEFAULTS: dict = {
     "print": {
         "mode": "auto",  # auto = print as soon as ready, approve = operator clicks Print
         "backend": "auto",  # auto | windows | cups | folder (folder = save sheets only, no printing)
-        "printer": "",  # empty = system default printer
+        "printers": [""],  # one or more printers; "" = system default printer
+        "check_status": True,  # ask Windows if the printer is ready before each sheet
         "copies": 1,  # magnets per photo in auto mode
         "batch_wait_sec": 15,  # wait this long to fill a sheet, then print what we have
         "scale": "fill",  # fill = edge to edge (borderless), fit = keep inside printable area
@@ -127,7 +136,7 @@ def resource_dir() -> Path:
 def deep_merge(base: dict, override: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in (override or {}).items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict) and k != "products":
+        if isinstance(v, dict) and isinstance(out.get(k), dict) and k != "products" and k != "users":
             out[k] = deep_merge(out[k], v)
         else:
             out[k] = copy.deepcopy(v)
@@ -175,6 +184,12 @@ class Config:
         if self.path.exists():
             with open(self.path, "r", encoding="utf-8") as f:
                 raw = yaml.safe_load(f) or {}
+        # Phase 1 configs had a single "printer"; Phase 2 has a list "printers"
+        pr = raw.get("print") or {}
+        if "printer" in pr:
+            if "printers" not in pr:
+                pr["printers"] = [pr.get("printer") or ""]
+            del pr["printer"]
         with self.lock:
             merged = deep_merge(DEFAULTS, raw)
             # each product gets the default product keys it is missing
@@ -189,6 +204,16 @@ class Config:
         d = self.data
         if d["active_product"] not in d["products"]:
             raise ConfigError(f"active_product '{d['active_product']}' is not in products")
+        printers = d["print"].get("printers")
+        if not isinstance(printers, list):
+            d["print"]["printers"] = [str(printers or "")]
+        # unique names, keep order; at least one entry ("" = default printer)
+        seen = []
+        for n in d["print"]["printers"]:
+            n = str(n or "").strip()
+            if n not in seen:
+                seen.append(n)
+        d["print"]["printers"] = seen or [""]
         if d["print"]["mode"] not in ("auto", "approve"):
             raise ConfigError("print.mode must be 'auto' or 'approve'")
         for pid, p in d["products"].items():

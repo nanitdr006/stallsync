@@ -154,7 +154,7 @@ def test_phone_upload_approve_mode_and_api(hub):
         assert hub.cfg.product("magnet_2x3")["sheet"]["layout"] == [2, 2]
 
 
-def test_printer_error_pauses_and_retry(hub, monkeypatch):
+def test_printer_error_requeues_and_resume(hub, monkeypatch):
     backend = hub.queue.backend()
     calls = {"n": 0}
 
@@ -165,7 +165,11 @@ def test_printer_error_pauses_and_retry(hub, monkeypatch):
 
     monkeypatch.setattr(backend, "print_image", broken)
     hub.ingestor.submit_bytes(jpeg_bytes(), "test", "a.jpg")
-    job = wait_for(lambda: next((j for j in hub.db.jobs() if j["status"] == "error"), None))
-    assert hub.queue.paused
-    hub.queue.retry(job["id"])
+    # the sheet is not lost: it waits in the queue and only the printer pauses
+    wait_for(lambda: hub.queue.printers[""].paused)
+    job = hub.db.jobs()[0]
+    assert job["status"] == "pending" and "Paper out" in job["error"]
+    time.sleep(0.6)
+    assert hub.db.job(job["id"])["status"] == "pending"
+    hub.queue.resume_printer("")
     wait_for(lambda: hub.db.job(job["id"])["status"] == "done")

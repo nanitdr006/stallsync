@@ -17,3 +17,7 @@ hotfolder/*
 *.zip
 *.log
 *.tmp
+
+# per-laptop files
+.stallsync_secret
+ftp_incoming/

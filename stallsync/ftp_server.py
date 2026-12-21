@@ -12,7 +12,7 @@ from pyftpdlib.servers import ThreadedFTPServer
 log = logging.getLogger("stallsync.ftp")
 
 
-def start_ftp(cfg, ingestor, incoming: Path) -> ThreadedFTPServer | None:
+def start_ftp(cfg, hub, incoming: Path) -> ThreadedFTPServer | None:
     ftp_cfg = cfg.get("sources.ftp", {})
     if not ftp_cfg.get("enabled"):
         return None
@@ -35,11 +35,13 @@ def start_ftp(cfg, ingestor, incoming: Path) -> ThreadedFTPServer | None:
             log.info("camera '%s' logged in from %s", username, self.remote_ip)
 
         def on_file_received(self, file):
+            ingestor = hub.ingestor  # looked up each time: the event can change while running
             if not ingestor.accepts(file):
                 log.info("FTP: ignoring %s (not a photo type we print)", file)
                 return
             try:
-                ingestor.submit_file(Path(file), f"ftp:{self.username}", move=True)
+                with hub.lock:
+                    hub.ingestor.submit_file(Path(file), f"ftp:{self.username}", move=True)
             except Exception:  # noqa: BLE001
                 log.exception("FTP: could not ingest %s", file)
 

@@ -13,6 +13,7 @@ async function api(path, opts = {}) {
   const o = { ...opts };
   if (o.json !== undefined) { o.method = o.method || "POST"; o.headers = { "Content-Type": "application/json" }; o.body = JSON.stringify(o.json); delete o.json; }
   const r = await fetch(path, o);
+  if (r.status === 401) { location.href = "/login"; throw new Error("PIN needed"); }
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
   if (!r.ok) throw new Error((data && data.detail) || r.statusText);
@@ -57,6 +58,16 @@ function activeProduct() {
   return c ? { id: c.active_product, ...c.products[c.active_product] } : null;
 }
 function productAspect(p) { return p ? p.size_in[0] / p.size_in[1] : 2 / 3; }
+function productOf(photo) { const c = S.settings?.config; return c ? c.products[photo.product] || activeProduct() : null; }
+const shortSize = (prod) => (prod?.size_in ? prod.size_in.map((v) => +v).join("×") : "");
+function productSelect(p) {
+  const prods = S.settings?.config?.products || {};
+  if (Object.keys(prods).length < 2) return "";
+  const locked = p.status === "queued" || p.status === "processing" || p.status === "received";
+  return `<select data-act="product" title="Print this photo as…" ${locked ? "disabled" : ""}>` +
+    Object.entries(prods).map(([k, v]) => `<option value="${esc(k)}" ${k === p.product ? "selected" : ""}>${esc(shortSize(v))} ${/magnet/i.test(k + (v.label || "")) ? "magnet" : "print"}</option>`).join("") +
+    "</select>";
+}
 
 /* ---------- photo grid ---------- */
 const STATUS_LABEL = { received: "Received", processing: "Processing", ready: "Waiting", queued: "In queue", printed: "Printed", rejected: "Rejected", error: "Problem" };
@@ -79,6 +90,7 @@ function cardHTML(p) {
       <button class="primary print" data-act="print" ${canPrint ? "" : "disabled"}>Print</button>
     </div>
     <div class="actions">
+      ${productSelect(p)}
       <button class="crop" data-act="crop" title="Adjust crop" ${p.orig_path ? "" : "disabled"}>Crop</button>
       ${rejectBtn}
     </div>`;
@@ -108,7 +120,7 @@ function upsertPhoto(p, isLive = false) {
   el.innerHTML = cardHTML(p);
   el.classList.toggle("attention", p.status === "ready" && S.state?.mode === "approve");
   el.hidden = !matchesFilter(p);
-  const a = productAspect(activeProduct());
+  const a = productAspect(productOf(p));
   $(".img", el).style.aspectRatio = a > 1 ? `${a}` : `${a}`;
   if (isLive && !old && S.state?.mode === "approve") beep(988, 90, 1);
   if (isLive && old && old.status !== "ready" && p.status === "ready" && S.state?.mode === "approve") beep(988, 90, 2);
@@ -129,7 +141,14 @@ $("#tabs").addEventListener("click", (e) => {
   for (const [id, el] of S.cards) el.hidden = !matchesFilter(S.photos.get(id));
 });
 
+$("#grid").addEventListener("change", async (e) => {
+  const t = e.target.closest('select[data-act="product"]'); if (!t) return;
+  const id = +t.closest(".card").dataset.id;
+  try { await api(`/api/photos/${id}/product`, { json: { product: t.value } }); toast(`Photo #${id} will print as ${t.selectedOptions[0].textContent}`, "info"); }
+  catch (err) { toast(err.message); }
+});
 $("#grid").addEventListener("click", async (e) => {
+  if (e.target.closest("select")) return;
   const t = e.target.closest("[data-act]"); if (!t) return;
   const card = t.closest(".card"); const id = +card.dataset.id; const p = S.photos.get(id);
   const act = t.dataset.act;
@@ -159,23 +178,47 @@ function renderHeader() {
   $("#eventName").textContent = st.event?.name || "";
   $$("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === st.mode));
   const sel = $("#productSel");
-  sel.innerHTML = Object.entries(st.products).map(([k, v]) => `<option value="${esc(k)}" ${k === st.active_product ? "selected" : ""}>${esc(v)}</option>`).join("");
+  sel.innerHTML = Object.entries(st.products).map(([k, v]) => `<option value="${esc(k)}" ${k === st.active_product ? "selected" : ""}>${esc(v.label)}</option>`).join("");
+  $("#lockBtn").hidden = !st.pin;
 }
 
 function renderQueue(q) {
   if (q) { S.queue = q; S.queueAt = Date.now(); }
   q = S.queue; if (!q) return;
-  $("#qFill").textContent = `${q.pending}/${q.slots}`;
-  let left = q.seconds_left;
-  if (left != null) left = Math.max(0, left - (Date.now() - S.queueAt) / 1000);
-  $("#qTimer").textContent = q.paused ? "paused" : left != null && q.pending ? `· prints in ${Math.ceil(left)}s` : q.jobs_waiting ? `· ${q.jobs_waiting} sheet(s) waiting` : "";
-  $("#flushBtn").disabled = !q.pending;
+  const gone = (Date.now() - S.queueAt) / 1000;
+  const parts = (q.buckets || []).map((b) => {
+    const left = b.seconds_left == null ? null : Math.max(0, b.seconds_left - gone);
+    const label = b.size_in ? b.size_in.map((v) => +v).join("×") : b.label;
+    return `${esc(label)} <b>${b.pending}/${b.slots}</b>${q.paused || left == null ? "" : ` <span class="muted">· ${Math.ceil(left)}s</span>`}`;
+  });
+  if (q.jobs_waiting) parts.push(`<span class="muted">${q.jobs_waiting} sheet(s) waiting</span>`);
+  $("#qFill").innerHTML = parts.length ? parts.join(" &nbsp;|&nbsp; ") : '<span class="muted">No sheet filling</span>';
+  $("#flushBtn").disabled = !(q.buckets || []).length;
   $("#pauseBtn").textContent = q.paused ? "Resume" : "Pause";
   $("#pauseBanner").hidden = !q.paused;
   $("#pauseReason").textContent = q.pause_reason || "Printing paused";
-  $("#printerDot").className = "dot " + (q.backend === "folder" ? "warn" : q.printer_ok ? "ok" : "bad");
-  $("#printerText").textContent = q.printer_text || "Printer";
+  if (q) renderPrinters(q);
 }
+function renderPrinters(q) {
+  const key = JSON.stringify([q.printers, q.backend]);
+  if (key === S.printersKey) return;
+  S.printersKey = key;
+  $("#printerChips").innerHTML = (q.printers || []).map((p, i) => {
+    const cls = q.backend === "folder" ? "warn" : p.paused || !p.ok ? "bad" : "ok";
+    const what = p.paused ? `Paused: ${p.reason}` : p.text || p.label;
+    return `<span class="chip ${p.paused ? "paused" : ""}" data-i="${i}" title="${esc(what)}\nClick to ${p.paused ? "resume" : "pause"} this printer">` +
+      `<span class="dot ${cls}"></span>${esc(p.label)}${p.busy_job ? ` <span class="busy">printing sheet ${p.busy_job}</span>` : ""}` +
+      `${p.paused ? ' <b style="color:#ffb3b8">PAUSED</b>' : ""}</span>`;
+  }).join("");
+  if (q.backend === "folder") $("#printerChips").insertAdjacentHTML("beforeend", '<span class="chip" title="print.backend is folder, or pywin32 is missing"><span class="dot warn"></span>Save-only (no printing)</span>');
+}
+$("#printerChips").addEventListener("click", async (e) => {
+  const chip = e.target.closest("[data-i]"); if (!chip) return;
+  const p = S.queue.printers[+chip.dataset.i];
+  try { renderQueue(await api(`/api/printer/${p.paused ? "resume" : "pause"}`, { json: { name: p.name } })); }
+  catch (err) { toast(err.message); }
+});
+$("#lockBtn").onclick = async () => { await fetch("/logout", { method: "POST" }); location.href = "/login"; };
 setInterval(() => renderQueue(), 500);
 
 $("#flushBtn").onclick = () => api("/api/queue/flush", { json: {} }).then(renderQueue).catch((e) => toast(e.message));
@@ -201,7 +244,7 @@ function renderSidebar() {
   for (const f of st.hot_folders) html += `<div>USB tether folder</div><div><code>${esc(f)}</code></div>`;
   if (st.ftp.enabled) html += `<div>Camera FTP</div><div>server <b>${esc(ip)}</b> port <b>${st.ftp.port}</b><br>users: ${st.ftp.users.map(esc).join(", ")}</div>`;
   $("#sources").innerHTML = html || '<span class="muted">No sources enabled</span>';
-  renderDevices(st.devices); renderStats(st.stats);
+  renderDevices(st.devices); renderStats(st.stats); renderSales(st.report);
 }
 
 function renderDevices(devs) {
@@ -212,6 +255,16 @@ function renderDevices(devs) {
   }).join("");
 }
 
+function renderSales(r) {
+  if (!r) return;
+  const money = (v) => `${esc(r.currency || "")}${Number(v || 0).toLocaleString()}`;
+  $("#sales").innerHTML = `
+    <div class="stat"><b>${r.pieces}</b><span>pieces printed</span></div>
+    <div class="stat"><b>${money(r.amount)}</b><span>amount</span></div>`;
+  $("#salesProducts").innerHTML = r.products.map((p) =>
+    `<div class="row"><span class="grow">${esc(p.label)}</span><span class="muted">${p.pieces} × ${money(p.price)}</span><b>${money(p.amount)}</b></div>`).join("")
+    + (r.products.length && !r.products.some((p) => p.price) ? '<div class="hint">Set prices in Settings → Product to see amounts.</div>' : "");
+}
 function renderStats(s) {
   if (!s) return;
   const sec = (v) => (v ? `${v.toFixed(1)}s` : "–");
@@ -335,14 +388,18 @@ async function openSettings() {
   $("#s_preset").innerHTML = S.settings.presets.map((x) => `<option>${x}</option>`).join(""); set("s_preset", c.adjust.preset);
   set("s_b", c.adjust.brightness); set("s_c", c.adjust.contrast); set("s_s", c.adjust.saturation); sliderLabels();
   set("s_upload_on", c.sources.upload.enabled); set("s_maxside", c.sources.upload.max_side);
+  set("s_pin", c.server.dashboard_pin); set("s_currency", c.report.currency); set("s_price", p.price);
+  $("#s_cur_label").textContent = c.report.currency || "";
+  set("s_check_status", c.print.check_status);
   await fillTemplates(p.template);
   try {
     const pr = await api("/api/printers");
-    const opts = [`<option value="">Default printer${pr.default ? " (" + esc(pr.default) + ")" : ""}</option>`]
-      .concat(pr.printers.map((n) => `<option ${n === c.print.printer ? "selected" : ""}>${esc(n)}</option>`));
-    $("#s_printer").innerHTML = opts.join("");
+    const chosen = c.print.printers || [""];
+    const names = [""].concat(pr.printers.filter((n) => n !== ""), chosen.filter((n) => n && !pr.printers.includes(n)));
+    $("#s_printers").innerHTML = names.map((n) => `<label><input type="checkbox" value="${esc(n)}" ${chosen.includes(n) ? "checked" : ""}>
+      ${n ? esc(n) : `Default printer${pr.default ? " (" + esc(pr.default) + ")" : ""}`}${n && !pr.printers.includes(n) ? ' <span class="problem">not found</span>' : ""}</label>`).join("");
     $("#s_backend").textContent = pr.backend === "folder" ? "Save-only mode: sheets are saved but not printed." : `Using ${pr.backend} printing`;
-  } catch (e) { $("#s_printer").innerHTML = '<option value="">Default printer</option>'; }
+  } catch (e) { $("#s_printers").innerHTML = '<label><input type="checkbox" value="" checked> Default printer</label>'; }
   $("#s_error").textContent = ""; $("#s_layout_problem").textContent = "";
   $("#settingsModal").classList.add("open");
 }
@@ -356,7 +413,7 @@ function sliderLabels() { for (const k of ["b", "c", "s"]) $("#v_" + k).textCont
 function productChanges() {
   const n = (id) => parseFloat($("#" + id).value);
   return {
-    crop: $("#s_crop").value, template: $("#s_template").value,
+    crop: $("#s_crop").value, template: $("#s_template").value, price: parseFloat($("#s_price").value) || 0,
     photo_area: [0, 1, 2, 3].map((i) => n("s_area" + i)),
     sheet: { layout: [parseInt($("#s_cols").value), parseInt($("#s_rows").value)], gap_in: n("s_gap"), cut_marks: $("#s_cut").checked },
     text: { enabled: $("#s_text_on").checked, content: $("#s_text").value, size_pt: n("s_text_size"), color: $("#s_text_color").value },
@@ -381,11 +438,15 @@ $("#s_template_file").onchange = async (e) => {
 
 $("#s_save").onclick = async () => {
   const c = S.settings.config;
+  if (!$$("#s_printers input:checked").length) { $("#s_error").textContent = "Tick at least one printer."; return; }
   const changes = {
     event: { name: $("#s_event_name").value, date_text: $("#s_event_date").value },
     network: { wifi_ssid: $("#s_wifi_ssid").value, wifi_password: $("#s_wifi_pw").value },
     print: { mode: $("#s_mode").value, copies: parseInt($("#s_copies").value) || 1, batch_wait_sec: parseFloat($("#s_batch").value) || 0,
-             printer: $("#s_printer").value, scale: $("#s_scale").value },
+             printers: $$("#s_printers input:checked").map((x) => x.value), scale: $("#s_scale").value,
+             check_status: $("#s_check_status").checked },
+    server: { dashboard_pin: $("#s_pin").value.trim() },
+    report: { currency: $("#s_currency").value.trim() },
     products: { [c.active_product]: productChanges() },
     adjust: { preset: $("#s_preset").value, brightness: +$("#s_b").value, contrast: +$("#s_c").value, saturation: +$("#s_s").value },
     sources: { upload: { enabled: $("#s_upload_on").checked, max_side: parseInt($("#s_maxside").value) || 2400 } },
@@ -402,6 +463,38 @@ $("#s_apply_waiting").onclick = async () => {
   catch (err) { toast(err.message); }
 };
 $("#settingsBtn").onclick = () => openSettings().catch((e) => toast(e.message));
+
+/* ---------- events ---------- */
+async function openEvents() {
+  const r = await api("/api/events");
+  const date = (t) => (t ? new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : "");
+  $("#eventsList").innerHTML = r.events.map((e) => `
+    <div class="row event-row ${e.current ? "current" : ""}">
+      <span class="grow"><b>${esc(e.name)}</b> ${e.current ? '<span class="tag">open now</span>' : ""}<br>
+        <span class="muted small">${date(e.started)} · ${e.photos} photos · ${e.sheets} sheets · ${esc(e.folder)}</span></span>
+      ${e.current ? "" : `<button data-folder="${esc(e.folder)}">Open</button>`}
+    </div>`).join("") || '<span class="muted">No events yet.</span>';
+  $("#eventsModal").classList.add("open");
+}
+function busyWarning() {
+  const q = S.queue || {};
+  const waiting = (q.buckets || []).reduce((n, b) => n + b.pending, 0) + (q.jobs_waiting || 0);
+  return waiting ? `\n\n${waiting} piece(s)/sheet(s) are still waiting to print in this event. They will print when you come back to it.` : "";
+}
+$("#eventName").onclick = () => openEvents().catch((e) => toast(e.message));
+$("#newEventBtn").onclick = async () => {
+  const name = $("#newEventName").value.trim();
+  if (!name) return $("#newEventName").focus();
+  if (!confirm(`Start the new event "${name}"?${busyWarning()}`)) return;
+  try { $("#newEventBtn").disabled = true; await api("/api/events", { json: { name } }); location.reload(); }
+  catch (err) { toast(err.message); $("#newEventBtn").disabled = false; }
+};
+$("#eventsList").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-folder]"); if (!b) return;
+  if (!confirm(`Open this event?${busyWarning()}`)) return;
+  try { b.disabled = true; await api("/api/events/switch", { json: { folder: b.dataset.folder } }); location.reload(); }
+  catch (err) { toast(err.message); b.disabled = false; }
+});
 
 /* ---------- live connection ---------- */
 async function refreshState(full = false) {
@@ -422,7 +515,8 @@ function connect() {
     $("#connDot").className = "dot ok"; $("#connText").textContent = "Live";
     try { S.settings = await api("/api/settings"); await refreshState(true); } catch (e) {}
   };
-  ws.onclose = () => {
+  ws.onclose = (ev) => {
+    if (ev.code === 4401) { location.href = "/login"; return; }
     $("#connDot").className = "dot bad"; $("#connText").textContent = "Reconnecting…";
     setTimeout(connect, 1500);
   };
@@ -434,7 +528,8 @@ function connect() {
     else if (m.type === "devices") renderDevices(m.devices);
     else if (m.type === "alert") toast(m.message, m.level);
     else if (m.type === "settings") { S.settings = m.settings; refreshState(); }
+    else if (m.type === "event_switched") location.reload();
   };
 }
-setInterval(() => { if (S.ws?.readyState === 1) api("/api/state").then((st) => { S.state = st; renderDevices(st.devices); renderStats(st.stats); }).catch(() => {}); }, 15000);
+setInterval(() => { if (S.ws?.readyState === 1) api("/api/state").then((st) => { S.state = st; renderDevices(st.devices); renderStats(st.stats); renderSales(st.report); }).catch(() => {}); }, 15000);
 connect();

@@ -3,30 +3,53 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime as dt
+import hashlib
+import hmac
 import io
 import logging
+import secrets
 import shutil
 from pathlib import Path
 
 import qrcode
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, imaging
 from .config import CROP_MODES, PRESETS, ConfigError, product_problems, resource_dir
 from .ingest import safe_name
+from .report import build_report, list_events, report_csv
 
 log = logging.getLogger("stallsync.server")
 
 MAX_UPLOAD = 60 * 1024 * 1024
 NO_CACHE = {"Cache-Control": "no-store"}
+COOKIE = "stallsync_auth"
+# reachable without the dashboard PIN (phones / customers)
+PUBLIC_EXACT = {"/up", "/api/upload", "/api/upload/config", "/login", "/favicon.ico"}
+PUBLIC_PREFIX = ("/static/",)
+
+LOGIN_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>StallSync - PIN</title>
+<link rel="stylesheet" href="/static/style.css"></head>
+<body style="display:flex;align-items:center;justify-content:center;min-height:100vh">
+<form method="post" action="/login" class="box" style="width:320px;padding:24px">
+<div class="brand" style="font-size:20px;margin-bottom:12px">Stall<span>Sync</span></div>
+<div class="field"><label>Dashboard PIN</label>
+<input type="password" name="pin" inputmode="numeric" autofocus autocomplete="current-password" style="font-size:20px"></div>
+<p class="problem">{error}</p>
+<button class="primary" style="width:100%;padding:10px">Open dashboard</button>
+<p class="hint" style="margin-top:14px">Sending photos from a phone? Open <a href="/up" style="color:var(--accent)">/up</a> instead.</p>
+</form></body></html>"""
 
 
 def create_app(hub) -> FastAPI:
-    """`hub` is the running stallsync.main.Hub (config, db, bus, queue, ingestor, dirs)."""
-    cfg, db, bus = hub.cfg, hub.db, hub.bus
+    """`hub` is the running stallsync.main.Hub. Use hub.db / hub.queue / hub.ingestor
+    at call time: they are replaced when the operator switches events."""
+    cfg, bus = hub.cfg, hub.bus
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
@@ -36,6 +59,56 @@ def create_app(hub) -> FastAPI:
     app = FastAPI(title="StallSync", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
     web = resource_dir() / "web"
     app.mount("/static", StaticFiles(directory=str(web)), name="static")
+
+    # ---- dashboard PIN ----------------------------------------------------
+    secret_file = cfg.path.resolve().parent / ".stallsync_secret"
+    if not secret_file.exists():
+        secret_file.write_text(secrets.token_hex(32))
+    secret = secret_file.read_text().strip().encode()
+
+    def pin() -> str:
+        return str(cfg.get("server.dashboard_pin") or "").strip()
+
+    def token_for(p: str) -> str:
+        return hmac.new(secret, p.encode(), hashlib.sha256).hexdigest() if p else ""
+
+    def authed(cookies) -> bool:
+        p = pin()
+        return not p or hmac.compare_digest(cookies.get(COOKIE, ""), token_for(p))
+
+    def set_auth_cookie(resp: Response, p: str) -> None:
+        resp.set_cookie(COOKIE, token_for(p), max_age=60 * 60 * 24 * 30, httponly=True, samesite="lax")
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        path = request.url.path
+        if path in PUBLIC_EXACT or path.startswith(PUBLIC_PREFIX) or authed(request.cookies):
+            return await call_next(request)
+        if path.startswith(("/api/", "/media/", "/qr/")):
+            return JSONResponse({"detail": "Dashboard PIN needed"}, status_code=401)
+        return RedirectResponse("/login", status_code=303)
+
+    @app.get("/login", response_class=HTMLResponse)
+    async def login_page(request: Request):
+        if not pin() or authed(request.cookies):
+            return RedirectResponse("/", status_code=303)
+        return HTMLResponse(LOGIN_HTML.replace("{error}", ""), headers=NO_CACHE)
+
+    @app.post("/login")
+    async def login(pin_in: str = Form("", alias="pin")):
+        p = pin()
+        if not p or hmac.compare_digest(pin_in.strip().encode(), p.encode()):
+            resp = RedirectResponse("/", status_code=303)
+            set_auth_cookie(resp, p)
+            return resp
+        await asyncio.sleep(1.0)  # slows down guessing
+        return HTMLResponse(LOGIN_HTML.replace("{error}", "Wrong PIN"), status_code=401, headers=NO_CACHE)
+
+    @app.post("/logout")
+    async def logout():
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie(COOKIE)
+        return resp
 
     # ---- pages ----------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
@@ -48,49 +121,57 @@ def create_app(hub) -> FastAPI:
 
     # ---- state ----------------------------------------------------------
     def settings_payload() -> dict:
-        snap = cfg.snapshot()
         return {
-            "config": snap,
+            "config": cfg.snapshot(),
             "crop_modes": list(CROP_MODES),
             "presets": list(PRESETS),
             "slots": imaging.sheet_slots(cfg.product()),
         }
 
+    def products_info() -> dict:
+        return {k: {"label": v.get("label", k), "size_in": v.get("size_in"), "price": v.get("price", 0),
+                    "slots": imaging.sheet_slots(v)}
+                for k, v in cfg.get("products").items()}
+
     @app.get("/api/state")
     async def state():
+        db = hub.db
         return JSONResponse({
             "version": __version__,
             "event": cfg.get("event"),
+            "event_folder": cfg.event_dir().name,
             "mode": cfg.get("print.mode"),
             "active_product": cfg.get("active_product"),
-            "products": {k: v.get("label", k) for k, v in cfg.get("products").items()},
+            "products": products_info(),
             "photos": db.photos(limit=300),
             "jobs": db.jobs(limit=30),
             "devices": db.devices(),
             "queue": hub.queue.state(),
             "stats": db.stats(),
+            "report": build_report(db, cfg),
             "urls": hub.urls(),
             "ftp": {"enabled": cfg.get("sources.ftp.enabled"), "port": cfg.get("sources.ftp.port"),
                     "users": list((cfg.get("sources.ftp.users") or {}).keys())},
             "hot_folders": [str(cfg.resolve(f)) for f in cfg.get("sources.hot_folders", [])],
             "wifi": bool(cfg.get("network.wifi_ssid")),
+            "pin": bool(pin()),
         }, headers=NO_CACHE)
 
     @app.get("/api/photos")
     async def photos(limit: int = 300, status: str | None = None):
-        return db.photos(limit=limit, status=status)
+        return hub.db.photos(limit=limit, status=status)
 
     # ---- media ----------------------------------------------------------
     @app.get("/media/sheet/{jid}")
     async def sheet(jid: int):
-        j = db.job(jid)
+        j = hub.db.job(jid)
         if not j or not j.get("sheet_path") or not Path(j["sheet_path"]).exists():
             raise HTTPException(404)
         return FileResponse(j["sheet_path"], headers=NO_CACHE)
 
     @app.get("/media/{kind}/{pid}")
     async def media(kind: str, pid: int):
-        p = db.photo(pid)
+        p = hub.db.photo(pid)
         if not p:
             raise HTTPException(404)
         if kind == "thumb":
@@ -110,6 +191,10 @@ def create_app(hub) -> FastAPI:
         return FileResponse(path, headers=NO_CACHE)
 
     # ---- upload from phones ----------------------------------------------
+    def submit(data: bytes, source: str, name: str):
+        with hub.lock:  # never lands in an event that is being closed
+            return hub.ingestor.submit_bytes(data, source, name)
+
     @app.post("/api/upload")
     async def upload(files: list[UploadFile] = File(...), device: str = Form("phone")):
         if not cfg.get("sources.upload.enabled", True):
@@ -129,7 +214,7 @@ def create_app(hub) -> FastAPI:
                 else:
                     results.append({"name": f.filename, "ok": False, "error": "not a photo"})
                     continue
-            pid, new = await run_in_threadpool(hub.ingestor.submit_bytes, data, source, name)
+            pid, new = await run_in_threadpool(submit, data, source, name)
             results.append({"name": f.filename, "ok": True, "id": pid, "duplicate": not new})
         return {"results": results}
 
@@ -142,7 +227,7 @@ def create_app(hub) -> FastAPI:
 
     # ---- photo actions ---------------------------------------------------
     def need_photo(pid: int) -> dict:
-        p = db.photo(pid)
+        p = hub.db.photo(pid)
         if not p:
             raise HTTPException(404, "photo not found")
         return p
@@ -150,7 +235,7 @@ def create_app(hub) -> FastAPI:
     @app.post("/api/photos/{pid}/print")
     async def print_photo(pid: int, body: dict | None = None):
         p = need_photo(pid)
-        if not p.get("processed_path"):
+        if not p.get("processed_path") or p["status"] == "processing":
             raise HTTPException(409, "photo is still being processed")
         copies = int((body or {}).get("copies", 1))
         await run_in_threadpool(hub.queue.add, pid, copies)
@@ -160,15 +245,15 @@ def create_app(hub) -> FastAPI:
     async def reject(pid: int):
         need_photo(pid)
         hub.queue.remove_photo(pid)
-        db.update_photo(pid, status="rejected")
-        bus.publish("photo", photo=db.photo(pid))
+        hub.db.update_photo(pid, status="rejected")
+        bus.publish("photo", photo=hub.db.photo(pid))
         return {"ok": True}
 
     @app.post("/api/photos/{pid}/restore")
     async def restore(pid: int):
         p = need_photo(pid)
-        db.update_photo(pid, status="printed" if p.get("prints") else "ready")
-        bus.publish("photo", photo=db.photo(pid))
+        hub.db.update_photo(pid, status="printed" if p.get("prints") else "ready")
+        bus.publish("photo", photo=hub.db.photo(pid))
         return {"ok": True}
 
     @app.post("/api/photos/{pid}/crop")
@@ -179,9 +264,26 @@ def create_app(hub) -> FastAPI:
             if len(c) != 4 or any(not (0 <= float(v) <= 1.0001) for v in c):
                 raise HTTPException(400, "crop must be [x, y, w, h] between 0 and 1")
             c = [float(v) for v in c]
-        db.update_photo(pid, crop=c)
+        hub.db.update_photo(pid, crop=c)
         if p["status"] == "error":
-            db.update_photo(pid, status="ready")
+            hub.db.update_photo(pid, status="ready")
+        hub.ingestor.reprocess(pid, print_copies=int(body.get("print_copies", 0)))
+        return {"ok": True}
+
+    @app.post("/api/photos/{pid}/product")
+    async def set_product(pid: int, body: dict):
+        """Print this photo as another product (e.g. 4x6 instead of a magnet)."""
+        p = need_photo(pid)
+        prod = str(body.get("product", ""))
+        if prod not in (cfg.get("products") or {}):
+            raise HTTPException(400, "unknown product")
+        if prod == p["product"]:
+            return {"ok": True}
+        was_waiting = hub.queue.remove_photo(pid)
+        fields = {"product": prod, "crop": None}  # an old manual crop has the wrong shape now
+        if was_waiting or p["status"] in ("error",):
+            fields["status"] = "printed" if p.get("prints") else "ready"
+        hub.db.update_photo(pid, **fields)
         hub.ingestor.reprocess(pid, print_copies=int(body.get("print_copies", 0)))
         return {"ok": True}
 
@@ -189,19 +291,19 @@ def create_app(hub) -> FastAPI:
     async def reprocess_waiting():
         """Apply new frame / colour / text settings to photos not printed yet."""
         n = 0
-        for p in db.photos(limit=2000):
+        for p in hub.db.photos(limit=2000):
             if p["status"] in ("ready", "error"):
-                db.update_photo(p["id"], product=cfg.get("active_product"), status="ready")
+                hub.db.update_photo(p["id"], status="ready")
                 hub.ingestor.reprocess(p["id"])
                 n += 1
         return {"ok": True, "count": n}
 
-    # ---- queue -----------------------------------------------------------
+    # ---- queue / printers ---------------------------------------------------
     @app.post("/api/queue/{action}")
-    async def queue_action(action: str):
+    async def queue_action(action: str, body: dict | None = None):
         q = hub.queue
         if action == "flush":
-            q.flush()
+            q.flush((body or {}).get("product"))
         elif action == "pause":
             q.pause()
         elif action == "resume":
@@ -209,6 +311,19 @@ def create_app(hub) -> FastAPI:
         else:
             raise HTTPException(404)
         return q.state()
+
+    @app.post("/api/printer/{action}")
+    async def printer_action(action: str, body: dict):
+        name = str(body.get("name", ""))
+        if name not in hub.queue.printers:
+            raise HTTPException(404, "no such printer in the settings")
+        if action == "pause":
+            hub.queue.pause_printer(name)
+        elif action == "resume":
+            hub.queue.resume_printer(name)
+        else:
+            raise HTTPException(404)
+        return hub.queue.state()
 
     @app.post("/api/jobs/{jid}/{action}")
     async def job_action(jid: int, action: str):
@@ -220,6 +335,13 @@ def create_app(hub) -> FastAPI:
             raise HTTPException(404)
         return {"ok": True}
 
+    @app.get("/api/printers")
+    async def printers():
+        b = hub.queue.backend()
+        return {"backend": b.name, "printers": await run_in_threadpool(b.list_printers),
+                "default": await run_in_threadpool(b.default_printer),
+                "selected": cfg.get("print.printers")}
+
     # ---- settings --------------------------------------------------------
     @app.get("/api/settings")
     async def get_settings():
@@ -227,23 +349,26 @@ def create_app(hub) -> FastAPI:
 
     @app.post("/api/settings")
     async def set_settings(changes: dict):
+        old_pin = pin()
+        old_name = cfg.get("event.name")
+        if "event" in changes and "folder" in (changes["event"] or {}):
+            raise HTTPException(400, "Use Events to change the event folder")
         try:
             await run_in_threadpool(cfg.update, changes)
         except ConfigError as e:
             raise HTTPException(400, str(e))
-        hub.queue.publish_state()
+        if cfg.get("event.name") != old_name:
+            hub.db.set_meta("event_name", str(cfg.get("event.name")))
+        hub.queue.sync_printers()
         bus.publish("settings", settings=settings_payload())
-        return settings_payload()
+        resp = JSONResponse(settings_payload())
+        if pin() and pin() != old_pin:
+            set_auth_cookie(resp, pin())  # this browser stays logged in with the new PIN
+        return resp
 
     @app.post("/api/products/check")
     async def check_product(product: dict):
         return {"problems": product_problems(product)}
-
-    @app.get("/api/printers")
-    async def printers():
-        b = hub.queue.backend()
-        return {"backend": b.name, "printers": await run_in_threadpool(b.list_printers),
-                "default": await run_in_threadpool(b.default_printer)}
 
     @app.get("/api/templates")
     async def templates():
@@ -271,6 +396,48 @@ def create_app(hub) -> FastAPI:
         shutil.move(tmp, dest)
         return {"path": str(dest.relative_to(base)).replace("\\", "/")}
 
+    # ---- events -----------------------------------------------------------
+    @app.get("/api/events")
+    async def events():
+        return {"current": cfg.event_dir().name,
+                "events": await run_in_threadpool(list_events, hub.events_root(), cfg.event_dir())}
+
+    @app.post("/api/events")
+    async def new_event(body: dict):
+        name = str(body.get("name", "")).strip()
+        if not name:
+            raise HTTPException(400, "Type a name for the event")
+        root = hub.events_root()
+        base = f"{dt.date.today():%Y-%m-%d}_{safe_name(name, 40)}"
+        folder, n = root / base, 2
+        while folder.exists():
+            folder, n = root / f"{base}_{n}", n + 1
+        await run_in_threadpool(hub.switch_event, folder, name)
+        return {"ok": True, "folder": folder.name}
+
+    @app.post("/api/events/switch")
+    async def switch_event(body: dict):
+        name = Path(str(body.get("folder", ""))).name  # a folder name only, never a path
+        folder = hub.events_root() / name
+        if not name or not (folder / "stallsync.db").is_file():
+            raise HTTPException(404, "event not found")
+        if folder.resolve() == cfg.event_dir().resolve():
+            return {"ok": True}
+        await run_in_threadpool(hub.switch_event, folder, None)
+        return {"ok": True}
+
+    # ---- report -----------------------------------------------------------
+    @app.get("/api/report")
+    async def report():
+        return build_report(hub.db, cfg)
+
+    @app.get("/api/report.csv")
+    async def report_download():
+        data = await run_in_threadpool(report_csv, hub.db, cfg)
+        fname = f"stallsync_{cfg.event_dir().name}.csv"
+        return Response(data.encode("utf-8"), media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"', **NO_CACHE})
+
     # ---- QR codes --------------------------------------------------------
     def qr_png(text: str) -> Response:
         img = qrcode.make(text, box_size=8, border=2)
@@ -292,6 +459,9 @@ def create_app(hub) -> FastAPI:
     # ---- live updates ----------------------------------------------------
     @app.websocket("/ws")
     async def ws(sock: WebSocket):
+        if not authed(sock.cookies):
+            await sock.close(code=4401)
+            return
         await sock.accept()
         q = bus.subscribe()
         try:

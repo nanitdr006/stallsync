@@ -142,8 +142,8 @@ class Ingestor:
         elif print_copies:
             self.queue.add(pid, print_copies)
 
-    def shutdown(self) -> None:
-        self.pool.shutdown(wait=False, cancel_futures=True)
+    def shutdown(self, wait: bool = False) -> None:
+        self.pool.shutdown(wait=wait, cancel_futures=not wait)
 
 
 class _Handler(FileSystemEventHandler):
@@ -196,6 +196,10 @@ class HotFolderWatcher:
     def stop(self) -> None:
         self.running = False
         self.observer.stop()
+        try:
+            self.observer.join(5)
+        except RuntimeError:
+            pass
 
     def _initial_scan(self) -> None:
         """Pick up photos that arrived while StallSync was closed (only since the event started)."""

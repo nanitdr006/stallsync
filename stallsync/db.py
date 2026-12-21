@@ -31,8 +31,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     product TEXT,
     photo_ids TEXT,         -- JSON list, one entry per slot on the sheet
     sheet_path TEXT,
-    status TEXT,            -- pending, printing, done, error
+    status TEXT,            -- pending, printing, done, error, cancelled
     error TEXT,
+    printer TEXT,
     created REAL,
     finished REAL
 );
@@ -55,8 +56,20 @@ class DB:
             self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.execute("PRAGMA synchronous=NORMAL")
             self.conn.executescript(SCHEMA)
+            # upgrade databases made by Phase 1
+            cols = {r[1] for r in self.conn.execute("PRAGMA table_info(jobs)")}
+            if "printer" not in cols:
+                self.conn.execute("ALTER TABLE jobs ADD COLUMN printer TEXT")
         if self.meta("event_start") is None:
             self.set_meta("event_start", str(time.time()))
+
+    def close(self) -> None:
+        with self.lock:
+            try:
+                self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
+            self.conn.close()
 
     # ---- generic -----------------------------------------------------
     def q(self, sql: str, args=()) -> list[dict]:
@@ -137,8 +150,11 @@ class DB:
         cols = ", ".join(f"{k}=?" for k in fields)
         self.x(f"UPDATE jobs SET {cols} WHERE id=?", (*fields.values(), jid))
 
-    def jobs(self, limit: int = 30) -> list[dict]:
-        rows = self.q("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,))
+    def jobs(self, limit: int = 30, status: str | None = None) -> list[dict]:
+        if status:
+            rows = self.q("SELECT * FROM jobs WHERE status=? ORDER BY id DESC LIMIT ?", (status, limit))
+        else:
+            rows = self.q("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,))
         for r in rows:
             r["photo_ids"] = json.loads(r["photo_ids"])
         return rows

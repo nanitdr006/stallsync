@@ -9,10 +9,10 @@
 <body>
 <header>
   <div class="brand">Stall<span>Sync</span></div>
-  <div class="event" id="eventName"></div>
+  <button class="event linkish" id="eventName" title="Events: start a new event or open an old one"></button>
   <span class="chip" id="connChip"><span class="dot" id="connDot"></span><span id="connText">Connecting…</span></span>
-  <span class="chip" title="Printer"><span class="dot" id="printerDot"></span><span id="printerText">Printer</span></span>
-  <span class="chip" id="queueChip">Sheet <b id="qFill">0/0</b> <span class="muted" id="qTimer"></span></span>
+  <span id="printerChips" class="chips" title="Click a printer to pause or resume it"></span>
+  <span class="chip" id="queueChip" title="Pieces waiting to fill a sheet"><span id="qFill">No sheet filling</span></span>
   <button id="flushBtn" title="Print the half-filled sheet now">Print sheet now</button>
   <button id="pauseBtn">Pause</button>
   <div class="seg" id="modeSeg" title="Auto = print as soon as a photo arrives. Approve = you press Print.">
@@ -20,6 +20,7 @@
   </div>
   <select id="productSel" title="What are we printing?"></select>
   <button id="settingsBtn">Settings</button>
+  <button id="lockBtn" hidden title="Lock the dashboard (PIN needed to open again)">Lock</button>
 </header>
 
 <div id="pauseBanner" class="banner" hidden><b id="pauseReason">Printing paused</b><button class="primary" id="resumeBtn">Resume printing</button></div>
@@ -75,7 +76,13 @@
     </div>
 
     <div class="box">
-      <h3>Today</h3>
+      <h3>Sales <a class="small" href="/api/report.csv" style="float:right;color:var(--accent);text-transform:none;letter-spacing:0">Download report (CSV)</a></h3>
+      <div class="stats" id="sales"></div>
+      <div class="list small" id="salesProducts" style="margin-top:8px"></div>
+    </div>
+
+    <div class="box">
+      <h3>Speed</h3>
       <div class="stats" id="stats"></div>
     </div>
   </aside>
@@ -103,6 +110,21 @@
   </div>
 </div>
 
+<!-- events -->
+<div class="modal" id="eventsModal">
+  <div class="sheet" style="width:min(640px,100%)">
+    <header><h2>Events</h2><button data-close>Close</button></header>
+    <div class="body">
+      <div class="field"><label>Start a new event (new photos, sheets and sales start from zero)</label>
+        <div class="inline"><input type="text" id="newEventName" placeholder="e.g. Sharma Wedding" style="flex:1">
+          <button class="primary" id="newEventBtn">Start new event</button></div></div>
+      <h3 class="muted small" style="margin:18px 0 8px;text-transform:uppercase;letter-spacing:.6px">All events on this laptop</h3>
+      <div class="list" id="eventsList"></div>
+      <p class="hint" style="margin-top:14px">Switch events only when no one is shooting. Photos and sheets of every event stay in its own folder.</p>
+    </div>
+  </div>
+</div>
+
 <!-- settings -->
 <div class="modal" id="settingsModal">
   <div class="sheet">
@@ -112,6 +134,8 @@
         <fieldset><legend>Event</legend>
           <div class="field"><label>Event name</label><input type="text" id="s_event_name"></div>
           <div class="field"><label>Date text (empty = today)</label><input type="text" id="s_event_date"></div>
+          <div class="field"><label>Dashboard PIN (empty = no PIN; phones never need it)</label><input type="password" id="s_pin" inputmode="numeric" autocomplete="new-password"></div>
+          <div class="field"><label>Currency for the sales report</label><input type="text" id="s_currency" maxlength="6"></div>
           <div class="field"><label>Wi-Fi name (for the QR code)</label><input type="text" id="s_wifi_ssid"></div>
           <div class="field"><label>Wi-Fi password</label><input type="password" id="s_wifi_pw"></div>
         </fieldset>
@@ -121,7 +145,10 @@
             <select id="s_mode"><option value="auto">Auto print every photo</option><option value="approve">Approve first (I press Print)</option></select></div>
           <div class="field"><label>Magnets per photo (auto mode)</label><input type="number" id="s_copies" min="1" max="20"></div>
           <div class="field"><label>Wait to fill a sheet (seconds)</label><input type="number" id="s_batch" min="0" max="600"></div>
-          <div class="field"><label>Printer</label><select id="s_printer"></select><span class="hint" id="s_backend"></span></div>
+          <div class="field"><label>Printers (tick one or more: sheets go to whichever is free)</label>
+            <div id="s_printers" class="checklist"></div><span class="hint" id="s_backend"></span></div>
+          <div class="field"><label><input type="checkbox" id="s_check_status"> Check the printer is ready before each sheet</label>
+            <span class="hint">Untick only if Windows wrongly says a working printer is offline.</span></div>
           <div class="field"><label>Scale</label>
             <select id="s_scale"><option value="fill">Fill paper (borderless)</option><option value="fit">Fit inside margins</option></select></div>
         </fieldset>
@@ -129,6 +156,7 @@
         <fieldset><legend>Product: <span id="s_prod_label"></span></legend>
           <div class="field"><label>Crop</label>
             <select id="s_crop"><option value="face_center">Auto, keep faces in frame</option><option value="center">Centre</option><option value="fit">Whole photo (no crop)</option></select></div>
+          <div class="field"><label>Price per piece (<span id="s_cur_label"></span>)</label><input type="number" id="s_price" min="0" step="1"></div>
           <div class="field"><label>Frame template (PNG with a transparent window)</label>
             <select id="s_template"></select>
             <div class="inline"><input type="file" id="s_template_file" accept="image/png" style="width:auto"></div></div>

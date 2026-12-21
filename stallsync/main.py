@@ -21,29 +21,81 @@ log = logging.getLogger("stallsync")
 
 
 class Hub:
-    """Everything that runs on the laptop, wired together."""
+    """Everything that runs on the laptop, wired together.
+
+    The parts that belong to one event (database, queue, watcher) can be swapped
+    while the app runs: see switch_event()."""
 
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        ev = cfg.event_dir()
+        self.bus = EventBus()
+        self.lock = threading.RLock()
+        self.watcher: HotFolderWatcher | None = None
+        self.ftp = None
+        self._ensure_sample_templates()
+        self._open_event()
+
+    # ---- one event -------------------------------------------------------
+    def _open_event(self) -> None:
+        ev = self.cfg.event_dir()
         self.dirs = {
             "originals": ev / "originals",
             "processed": ev / "processed",
             "thumbs": ev / "thumbs",
             "previews": ev / "previews",
             "sheets": ev / "sheets",
-            "ftp": ev / "ftp_incoming",
         }
         for d in self.dirs.values():
             d.mkdir(parents=True, exist_ok=True)
         self.db = DB(ev / "stallsync.db")
-        self.bus = EventBus()
-        self.queue = PrintQueue(cfg, self.db, self.bus, self.dirs["sheets"])
-        self.ingestor = Ingestor(cfg, self.db, self.bus, self.queue, self.dirs)
-        self.watcher: HotFolderWatcher | None = None
-        self.ftp = None
-        self._ensure_sample_templates()
+        if self.db.meta("event_name") is None:
+            self.db.set_meta("event_name", str(self.cfg.get("event.name") or ev.name))
+        self.queue = PrintQueue(self.cfg, self.db, self.bus, self.dirs["sheets"])
+        self.ingestor = Ingestor(self.cfg, self.db, self.bus, self.queue, self.dirs)
 
+    def _start_event_services(self) -> None:
+        self.queue.start()
+        folders = [self.cfg.resolve(f) for f in self.cfg.get("sources.hot_folders", [])]
+        if folders:
+            since = float(self.db.meta("event_start") or time.time())
+            self.watcher = HotFolderWatcher(self.ingestor, folders, bool(self.cfg.get("sources.recursive", True)), since)
+            self.watcher.start()
+
+    def _close_event(self) -> None:
+        if self.watcher:
+            self.watcher.stop()
+            self.watcher = None
+        self.queue.stop(wait=15)
+        self.ingestor.shutdown(wait=True)
+        self.db.close()
+
+    def events_root(self) -> Path:
+        return self.cfg.event_dir().parent
+
+    def switch_event(self, folder: Path, name: str | None = None) -> None:
+        """Close the current event and open another (a new folder starts a new event)."""
+        folder = Path(folder).resolve()
+        with self.lock:
+            self._close_event()
+            base = self.cfg.path.resolve().parent
+            try:
+                rel = str(folder.relative_to(base)).replace("\\", "/")
+            except ValueError:
+                rel = str(folder)
+            changes = {"event": {"folder": rel}}
+            if name:
+                changes["event"]["name"] = name
+            self.cfg.update(changes)
+            self._open_event()
+            if name:
+                self.db.set_meta("event_name", name)
+            elif self.db.meta("event_name"):
+                self.cfg.update({"event": {"name": self.db.meta("event_name")}})
+            self._start_event_services()
+        log.info("switched to event %s", folder)
+        self.bus.publish("event_switched", event=self.cfg.get("event"))
+
+    # ---- whole app -------------------------------------------------------
     def _ensure_sample_templates(self) -> None:
         base = self.cfg.path.resolve().parent
         for pid, p in self.cfg.get("products").items():
@@ -54,36 +106,32 @@ class Hub:
 
     def urls(self) -> dict:
         port = int(self.cfg.get("server.port", 8080))
-        ip = local_ips()[0]
+        ips = local_ips()
         return {
-            "ips": local_ips(),
-            "dashboard": f"http://{ip}:{port}/",
-            "upload": f"http://{ip}:{port}/up",
+            "ips": ips,
+            "dashboard": f"http://{ips[0]}:{port}/",
+            "upload": f"http://{ips[0]}:{port}/up",
             "local": f"http://127.0.0.1:{port}/",
         }
 
     def start_background(self) -> None:
-        self.queue.start()
-        folders = [self.cfg.resolve(f) for f in self.cfg.get("sources.hot_folders", [])]
-        if folders:
-            since = float(self.db.meta("event_start") or time.time())
-            self.watcher = HotFolderWatcher(self.ingestor, folders, bool(self.cfg.get("sources.recursive", True)), since)
-            self.watcher.start()
+        self._start_event_services()
         try:
             from .ftp_server import start_ftp
 
-            self.ftp = start_ftp(self.cfg, self.ingestor, self.dirs["ftp"])
+            incoming = self.cfg.path.resolve().parent / "ftp_incoming"
+            self.ftp = start_ftp(self.cfg, self, incoming)
         except OSError as e:
             log.error("FTP server could not start (port %s busy?): %s", self.cfg.get("sources.ftp.port"), e)
 
     def stop(self) -> None:
-        if self.watcher:
-            self.watcher.stop()
         if self.ftp:
             try:
                 self.ftp.close_all()
             except Exception:  # noqa: BLE001
                 pass
+        if self.watcher:
+            self.watcher.stop()
         self.queue.stop()
         self.ingestor.shutdown()
 
