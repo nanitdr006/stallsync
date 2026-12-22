@@ -4,6 +4,10 @@
 # "Update" button downloads. To release: bump __version__ and push to main.
 name: build
 
+concurrency:  # a new push replaces a run still going on the same branch
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main]
@@ -33,6 +37,7 @@ jobs:
   windows:
     needs: test-linux
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -105,11 +110,15 @@ jobs:
           New-Item -ItemType Directory -Force old | Out-Null
           gh release download v3.0.0 --repo "${{ github.repository }}" --pattern "StallSync-Setup-*.exe" --dir old
           $old = Get-ChildItem old\StallSync-Setup-*.exe | Select-Object -First 1
-          $p = Start-Process $old.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          $p = Start-Process $old.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -PassThru
+          if (-not $p.WaitForExit(600000)) { throw "old installer did not finish" }
           if (-not (Test-Path "$env:ProgramFiles\StallSync\StallSync.exe")) { throw "old version did not install" }
           "event: {name: Upgrade check}" | Set-Content "$env:SystemDrive\StallSync\config.yaml"
           $setup = Get-ChildItem dist\DearMoments-Setup-*.exe | Select-Object -First 1
-          $p = Start-Process $setup.FullName -ArgumentList "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/UPDATE=1" -Wait -PassThru
+          # the update installer starts the app again at the end, so wait for the installer only
+          # (Start-Process -Wait would also wait for the app it started)
+          $p = Start-Process $setup.FullName -ArgumentList "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/UPDATE=1" -PassThru
+          if (-not $p.WaitForExit(600000)) { throw "upgrade installer did not finish in 10 minutes" }
           if ($p.ExitCode -ne 0) { throw "upgrade exit code $($p.ExitCode)" }
           if (-not (Test-Path "$env:ProgramFiles\StallSync\DearMoments.exe")) { throw "new exe missing after upgrade" }
           if (Test-Path "$env:ProgramFiles\StallSync\StallSync.exe") { throw "old exe left behind" }
