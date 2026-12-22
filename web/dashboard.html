@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>StallSync</title>
+<title>Dear Moments</title>
 <link rel="icon" href="/icon.png">
 <link rel="stylesheet" href="/static/style.css">
 <script>document.documentElement.dataset.theme = localStorage.getItem("ss-theme") || "light";</script>
@@ -13,10 +13,11 @@
 
 <!-- ============ sidebar ============ -->
 <aside class="side">
-  <div class="brand"><img src="/icon.png" alt=""><div><b>StallSync</b><span id="version">v—</span></div></div>
+  <div class="brand"><img src="/static/brand/logo-compact.png" alt="Dear Moments"><span id="version">v—</span></div>
   <nav id="nav">
     <a data-page="live" class="on"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Live photos<span class="navcount" id="navReady"></span></a>
     <a data-page="queue"><svg viewBox="0 0 24 24"><path d="M7 8V3h10v5M6 17H4v-7h16v7h-2M7 14h10v7H7z"/></svg>Print queue<span class="navcount warn" id="navQueue"></span></a>
+    <a data-page="print"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Print settings</a>
     <a data-page="products"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 7h3v3H8zM13 7h3v3h-3zM8 13h3v3H8zM13 13h3v3h-3z"/></svg>Products &amp; sheets</a>
     <a data-page="sales"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Sales</a>
     <a data-page="events"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Events</a>
@@ -58,24 +59,62 @@
   <!-- ---------- Live ---------- -->
   <section class="page on" id="page-live">
     <div class="kpis" id="liveKpis"></div>
-    <div class="fillbars" id="fillBars"></div>
-    <div class="toolbar">
-      <div class="tabs" id="tabs">
-        <button data-f="all" class="on">All<span class="count"></span></button>
-        <button data-f="ready">Waiting<span class="count"></span></button>
-        <button data-f="queued">In queue<span class="count"></span></button>
-        <button data-f="printed">Printed<span class="count"></span></button>
-        <button data-f="rejected">Rejected<span class="count"></span></button>
-        <button data-f="error">Problems<span class="count"></span></button>
+    <div class="live-layout">
+      <div class="live-main">
+        <div class="toolbar">
+          <div class="tabs" id="tabs">
+            <button data-f="all" class="on">All<span class="count"></span></button>
+            <button data-f="ready">Waiting<span class="count"></span></button>
+            <button data-f="queued">On sheet<span class="count"></span></button>
+            <button data-f="printed">Printed<span class="count"></span></button>
+            <button data-f="rejected">Rejected<span class="count"></span></button>
+            <button data-f="error">Problems<span class="count"></span></button>
+          </div>
+          <div class="grow"></div>
+          <button class="soft small-btn" id="selWaitingBtn" title="Select every photo that is waiting (A)">Select waiting</button>
+          <button class="soft small-btn" id="lookAllBtn" title="Change the colour of all photos not printed yet">🎨 Colour for all</button>
+          <label class="sizer" title="Photo size"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><input type="range" id="cardSize" min="150" max="320" value="200"></label>
+          <button class="ghost kbd-btn" id="keysBtn" title="Keyboard shortcuts (?)">⌨</button>
+        </div>
+        <div class="grid" id="grid"></div>
+        <div class="empty" id="empty">
+          <div class="empty-art"><img src="/static/brand/mark.png" alt=""></div>
+          <h3>Waiting for the first photo</h3>
+          <p>Take a picture with the Canon camera, or scan the phone QR on <a data-goto="devices">Phones &amp; cameras</a>. Photos appear here in about a second.</p>
+        </div>
+        <div class="bulkbar" id="bulkbar" hidden>
+          <b id="selCount">0 selected</b>
+          <span class="stepper" title="Pieces of each photo"><button data-bulk="minus">−</button><span id="bulkCopies">1</span><button data-bulk="plus">+</button></span>
+          <button class="primary" data-bulk="print">Add to sheet</button>
+          <button class="soft" data-bulk="look">🎨 Colour</button>
+          <select id="bulkProduct" title="Print the selected photos as…"></select>
+          <button class="danger" data-bulk="reject">Reject</button>
+          <div class="grow"></div>
+          <button class="ghost" data-bulk="clear">Clear ✕</button>
+        </div>
       </div>
-      <div class="grow"></div>
-      <label class="sizer" title="Photo size"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><input type="range" id="cardSize" min="150" max="320" value="200"></label>
-    </div>
-    <div class="grid" id="grid"></div>
-    <div class="empty" id="empty">
-      <div class="empty-art"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg></div>
-      <h3>Waiting for the first photo</h3>
-      <p>Take a picture with the Canon camera, or scan the phone QR on <a data-goto="devices">Phones &amp; cameras</a>. Photos appear here in about a second.</p>
+      <aside class="sheet-panel" id="sheetPanel">
+        <div class="sheet-head">
+          <h2>Sheet now</h2>
+          <select id="sheetProduct" title="Which sheet to show"></select>
+        </div>
+        <div class="sheet-stage" id="sheetStage" title="Click a photo on the sheet to take it off">
+          <img id="sheetImg" alt="Sheet preview">
+          <div class="sheet-hits" id="sheetHits"></div>
+        </div>
+        <div class="sheet-fill"><span class="bar"><i id="sheetBar"></i></span><b id="sheetCount">0 / 0</b></div>
+        <div class="muted small" id="sheetHint"></div>
+        <label class="switch-row" title="Off: the sheet waits until it is full or you press Print sheet now">
+          <span class="switch"><input type="checkbox" id="timerToggle"><i></i></span>
+          <span>Auto-print after <input type="number" id="timerSec" min="3" max="600" step="1"> s</span>
+          <b class="countdown" id="countdown"></b>
+        </label>
+        <div class="sheet-btns">
+          <button class="primary" id="sheetPrintBtn">Print sheet now</button>
+          <button class="soft" id="sheetClearBtn" title="Take every photo off this sheet">Clear</button>
+        </div>
+        <div class="muted small" id="sheetJobs"></div>
+      </aside>
     </div>
   </section>
 
@@ -93,10 +132,45 @@
     </div>
   </section>
 
+  <!-- ---------- Print settings ---------- -->
+  <section class="page" id="page-print">
+    <div class="page-head"><h1>Print settings</h1><div class="grow"></div><span class="problem" id="pr_error"></span><button class="primary" id="pr_save">Save print settings</button></div>
+    <p class="lead">How and when sheets print. Each printer has its own quality, paper type, tray and fine-tuning.</p>
+    <div class="settings-grid">
+      <div class="panel">
+        <h2><i class="ic c1"></i>When to print</h2>
+        <div class="seg wide" id="pr_mode"><button data-mode="auto">Auto print every photo</button><button data-mode="approve">I approve each photo</button></div>
+        <label class="field" style="margin-top:14px"><span>Pieces of each photo (auto print)</span><input id="pr_copies" type="number" min="1" max="20"></label>
+        <label class="switch-row big"><span class="switch"><input type="checkbox" id="pr_timer"><i></i></span><span>Print a sheet that is not full after <input type="number" id="pr_wait" min="3" max="600"> seconds</span></label>
+        <p class="muted small">Switch it off at busy times: sheets then print only when full, or when you press <b>Print sheet now</b>.</p>
+        <div class="checks"><label><input type="checkbox" id="pr_check"> Check the printer is ready before each sheet</label></div>
+      </div>
+      <div class="panel">
+        <h2><i class="ic c2"></i>Paper &amp; size</h2>
+        <label class="field"><span>Paper size</span><select id="pr_paper"><option value="auto">Dear Moments sets it from the product (A4, A3…)</option><option value="driver">Use the printer's own paper setting</option></select></label>
+        <label class="field"><span>Size on paper</span><select id="pr_scale"><option value="fill">Actual size: magnets come out at their exact inches</option><option value="fit">Shrink to fit the printable area</option></select></label>
+        <label class="field"><span>Copies of each sheet</span><input id="pr_sheet_copies" type="number" min="1" max="20"></label>
+        <div class="checks"><label><input type="checkbox" id="pr_mirror"> Mirror image (sublimation or transfer paper)</label></div>
+      </div>
+    </div>
+    <div class="page-head" style="margin-top:22px"><h2 style="margin:0">Printers</h2><div class="grow"></div><span class="muted small" id="pr_backend"></span></div>
+    <p class="muted small">Tick the printers to use. Several ticked printers share the work, and if one runs out of paper the others carry on.</p>
+    <div class="printer-setup" id="pr_printers"></div>
+    <div class="panel help-panel">
+      <h2>Getting exact sizes</h2>
+      <ol>
+        <li>Press <b>Print test sheet</b> on a printer. It prints a box where each piece goes and a red 100 mm line.</li>
+        <li>Measure the red line. If it is 99 mm, set <b>Size</b> to 101 % (100 ÷ 99).</li>
+        <li>If the boxes sit too far right or down, move them with <b>Shift left/right</b> and <b>Shift up/down</b> (mm, minus = left/up).</li>
+        <li>For paper type, quality and tray, choose them here, or open <b>Printer preferences</b> for every option of the driver.</li>
+      </ol>
+    </div>
+  </section>
+
   <!-- ---------- Products ---------- -->
   <section class="page" id="page-products">
     <div class="page-head"><h1>Products &amp; sheets</h1><div class="grow"></div><button class="primary" id="newProductBtn">+ New product</button></div>
-    <p class="lead">Each product is one magnet or print size. StallSync arranges as many as fit on the sheet automatically, on a plain white background.</p>
+    <p class="lead">Each product is one magnet or print size. Dear Moments arranges as many as fit on the sheet automatically, on a plain white background.</p>
     <div class="products-layout">
       <div class="product-list" id="productList"></div>
       <div class="panel editor" id="editor">
@@ -223,8 +297,10 @@
         <div class="qr-row">
           <div class="qr" id="wifiQrBox" hidden><img id="qrWifi" alt=""><span>1. Join Wi-Fi <b id="wifiName"></b></span></div>
           <div class="qr"><img id="qrUpload" alt=""><span><span id="qrStep">2. </span>Open the upload page</span></div>
+          <div class="qr" id="camQrBox" hidden><img id="qrCamera" alt=""><span>📸 Live camera (zoom, flash, timer, magnet frame)</span></div>
         </div>
         <a class="url" id="uploadUrl" target="_blank"></a>
+        <p class="muted small" id="camHelp" hidden>The live camera opens a secure page. The first time on each phone, the browser warns “connection is not private”: tap <b>Advanced</b> → <b>Proceed</b>. That is safe here, because the stall makes its own certificate with no internet. Tip: set this up on your staff phones before the event.</p>
         <div class="muted small" id="otherIps"></div>
       </div>
       <div class="panel">
@@ -258,28 +334,17 @@
         <label class="field"><span>Date text (empty = today)</span><input id="s_event_date"></label>
         <label class="field"><span>Currency symbol</span><input id="s_currency" maxlength="4"></label>
       </div>
-      <div class="panel">
+      <div class="panel link-panel">
         <h2><i class="ic c2"></i>Printing</h2>
-        <div class="field-row">
-          <label class="field"><span>Mode</span><select id="s_mode"><option value="auto">Auto print</option><option value="approve">Approve first</option></select></label>
-          <label class="field"><span>Copies per photo</span><input id="s_copies" type="number" min="1" max="20"></label>
-        </div>
-        <label class="field"><span>Wait to fill a sheet (seconds)</span><input id="s_batch" type="number" min="0" max="600"></label>
-        <div class="field"><span>Printers (ticked ones share the work; if one fails the next takes over)</span><div class="printer-checks" id="s_printers"></div><span class="muted small" id="s_backend"></span></div>
-        <div class="field-row">
-          <label class="field"><span>Paper size</span><select id="s_paper"><option value="auto">StallSync sets it</option><option value="driver">Printer's own setting</option></select></label>
-          <label class="field"><span>Size on paper</span><select id="s_scale"><option value="fill">Actual size</option><option value="fit">Shrink to fit</option></select></label>
-        </div>
-        <p class="muted small">“StallSync sets it” picks A4, A3… from the product. “Actual size” keeps magnets at their exact inches.</p>
-        <div class="checks"><label><input type="checkbox" id="s_check_status"> Check the printer is ready before each sheet</label></div>
+        <p class="muted">Printers, paper, quality, timer and calibration are on their own page.</p>
+        <button class="soft" data-goto="print">Open Print settings →</button>
       </div>
       <div class="panel">
-        <h2><i class="ic c3"></i>Photo look</h2>
-        <label class="field"><span>Colour style</span><select id="s_preset"></select></label>
-        <label class="slider"><span>Brightness</span><input type="range" id="s_b" min="0.5" max="1.6" step="0.05"><b id="v_b"></b></label>
-        <label class="slider"><span>Contrast</span><input type="range" id="s_c" min="0.5" max="1.6" step="0.05"><b id="v_c"></b></label>
-        <label class="slider"><span>Colour</span><input type="range" id="s_s" min="0" max="2" step="0.05"><b id="v_s"></b></label>
-        <button class="soft" id="s_apply_waiting">Apply to photos not printed yet</button>
+        <h2><i class="ic c3"></i>Default photo look</h2>
+        <p class="muted small">Used for every new photo. Change one photo with <b>Edit</b> on its card, or many with <b>🎨 Colour</b>.</p>
+        <div class="look-summary" id="s_look"></div>
+        <button class="soft" id="s_look_edit">Change default look…</button>
+        <button class="soft" id="s_apply_waiting">Re-make photos not printed yet</button>
       </div>
       <div class="panel">
         <h2><i class="ic c4"></i>Phones</h2>
@@ -318,15 +383,57 @@
 <!-- viewer -->
 <div class="modal" id="viewer"><img alt=""></div>
 
-<!-- crop -->
-<div class="modal" id="cropModal">
-  <div class="dialog">
-    <header><h2>Adjust crop <span class="muted" id="cropTitle"></span></h2><button class="ghost" data-close>✕</button></header>
-    <div class="body center">
-      <div class="crop-wrap" id="cropWrap"><img id="cropImg" alt=""><div class="crop-box" id="cropBox"></div></div>
-      <div class="crop-tools"><span class="muted">Zoom</span><input type="range" id="cropZoom" min="0.15" max="1" step="0.01" value="1"><span class="muted small">Drag the box to move it.</span></div>
+<!-- photo editor -->
+<div class="modal" id="photoEditor">
+  <div class="dialog wide">
+    <header><h2 id="edTitleBar">Edit photo</h2>
+      <div class="seg small" id="edTabs"><button data-tab="look" class="on">🎨 Colour</button><button data-tab="crop">✂ Crop</button></div>
+      <button class="ghost" data-close>✕</button></header>
+    <div class="body editor-modal">
+      <div class="ed-pane" id="edLook">
+        <div class="ed-preview"><img id="lookImg" alt=""><div class="spinner" id="lookSpin" hidden></div>
+          <button class="ghost compare" id="compareBtn" title="Hold to see the photo without changes">Hold to compare</button></div>
+        <div class="ed-controls">
+          <div class="filters" id="filters"></div>
+          <label class="switch-row"><span class="switch"><input type="checkbox" id="l_auto"><i></i></span><span><b>Auto fix</b> <span class="muted small">dull or dark photos</span></span></label>
+          <label class="slider"><span>Brightness</span><input type="range" id="l_brightness" min="0.5" max="1.6" step="0.02"><b></b></label>
+          <label class="slider"><span>Contrast</span><input type="range" id="l_contrast" min="0.5" max="1.6" step="0.02"><b></b></label>
+          <label class="slider"><span>Colour</span><input type="range" id="l_saturation" min="0" max="2" step="0.02"><b></b></label>
+          <label class="slider"><span>Warmth</span><input type="range" id="l_warmth" min="-40" max="40" step="1"><b></b></label>
+          <label class="slider"><span>Sharpness</span><input type="range" id="l_sharpness" min="0" max="2.5" step="0.05"><b></b></label>
+          <div class="row-btns"><button class="soft" id="lookReset">Reset</button><button class="soft" id="lookEvent" title="Forget this photo's own look and use the default look">Use default look</button></div>
+        </div>
+      </div>
+      <div class="ed-pane center" id="edCrop" hidden>
+        <div class="crop-wrap" id="cropWrap"><img id="cropImg" alt=""><div class="crop-box" id="cropBox"></div></div>
+        <div class="crop-tools"><span class="muted">Zoom</span><input type="range" id="cropZoom" min="0.15" max="1" step="0.01" value="1"><span class="muted small">Drag the box to move it.</span><button class="soft" id="cropAuto">Auto crop</button></div>
+      </div>
     </div>
-    <footer><button class="soft" id="cropAuto">Use auto crop</button><div class="grow"></div><button class="soft" id="cropSave">Save</button><button class="primary" id="cropPrint">Save &amp; print</button></footer>
+    <footer>
+      <label class="check-inline" id="edDefaultWrap"><input type="checkbox" id="edDefault"> Also use this look for new photos</label>
+      <div class="grow"></div>
+      <span class="stepper" id="edCopiesWrap" title="Pieces to print"><button data-ed="minus">−</button><span id="edCopies">1</span><button data-ed="plus">+</button></span>
+      <button class="soft" id="edSave">Save</button>
+      <button class="primary" id="edPrint">Save &amp; add to sheet</button>
+    </footer>
+  </div>
+</div>
+
+<!-- keyboard shortcuts -->
+<div class="modal" id="keysModal">
+  <div class="dialog narrow">
+    <header><h2>Keyboard shortcuts</h2><button class="ghost" data-close>✕</button></header>
+    <div class="body keys">
+      <div><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd><span>Move between photos</span></div>
+      <div><kbd>Space</kbd><span>Select / unselect photo</span></div>
+      <div><kbd>P</kbd><span>Add to sheet (selected photos, or the highlighted one)</span></div>
+      <div><kbd>1</kbd>…<kbd>9</kbd><span>Number of pieces</span></div>
+      <div><kbd>E</kbd><span>Edit colour / crop</span></div>
+      <div><kbd>X</kbd><span>Reject</span></div>
+      <div><kbd>A</kbd><span>Select all waiting photos</span></div>
+      <div><kbd>F</kbd><span>Print sheet now</span></div>
+      <div><kbd>Esc</kbd><span>Clear selection / close</span></div>
+    </div>
   </div>
 </div>
 

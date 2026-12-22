@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS photos (
     error TEXT,
     product TEXT,
     crop TEXT,              -- JSON [x, y, w, h] 0..1 of the rotated original, null = auto
+    adjust TEXT,            -- JSON colour look for this photo, null = the event's default look
     prints INTEGER DEFAULT 0,
     created REAL,
     processed_at REAL,
@@ -60,6 +61,9 @@ class DB:
             cols = {r[1] for r in self.conn.execute("PRAGMA table_info(jobs)")}
             if "printer" not in cols:
                 self.conn.execute("ALTER TABLE jobs ADD COLUMN printer TEXT")
+            pcols = {r[1] for r in self.conn.execute("PRAGMA table_info(photos)")}
+            if "adjust" not in pcols:  # v3.1: colour look per photo
+                self.conn.execute("ALTER TABLE photos ADD COLUMN adjust TEXT")
         if self.meta("event_start") is None:
             self.set_meta("event_start", str(time.time()))
 
@@ -105,22 +109,33 @@ class DB:
             except sqlite3.IntegrityError:
                 return None
 
-    def photo(self, pid: int) -> dict | None:
-        r = self.one("SELECT * FROM photos WHERE id=?", (pid,))
-        if r and r.get("crop"):
-            r["crop"] = json.loads(r["crop"])
+    @staticmethod
+    def _decode(r: dict | None) -> dict | None:
+        if r:
+            for k in ("crop", "adjust"):
+                if r.get(k):
+                    try:
+                        r[k] = json.loads(r[k])
+                    except (TypeError, ValueError):
+                        r[k] = None
         return r
 
+    def photo(self, pid: int) -> dict | None:
+        return self._decode(self.one("SELECT * FROM photos WHERE id=?", (pid,)))
+
     def update_photo(self, pid: int, **fields) -> None:
-        if "crop" in fields and fields["crop"] is not None and not isinstance(fields["crop"], str):
-            fields["crop"] = json.dumps(fields["crop"])
+        for k in ("crop", "adjust"):
+            if k in fields and fields[k] is not None and not isinstance(fields[k], str):
+                fields[k] = json.dumps(fields[k])
         cols = ", ".join(f"{k}=?" for k in fields)
         self.x(f"UPDATE photos SET {cols} WHERE id=?", (*fields.values(), pid))
 
     def photos(self, limit: int = 300, status: str | None = None) -> list[dict]:
         if status:
-            return self.q("SELECT * FROM photos WHERE status=? ORDER BY id DESC LIMIT ?", (status, limit))
-        return self.q("SELECT * FROM photos ORDER BY id DESC LIMIT ?", (limit,))
+            rows = self.q("SELECT * FROM photos WHERE status=? ORDER BY id DESC LIMIT ?", (status, limit))
+        else:
+            rows = self.q("SELECT * FROM photos ORDER BY id DESC LIMIT ?", (limit,))
+        return [self._decode(r) for r in rows]
 
     # ---- devices -----------------------------------------------------
     def device_seen(self, source: str) -> None:

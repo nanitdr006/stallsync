@@ -170,6 +170,86 @@ class PrintQueue:
         self.publish_state()
         return found
 
+    def remove_slot(self, product_id: str, index: int) -> int | None:
+        """Take one piece off the sheet being filled. Returns the photo id, or None."""
+        with self.cond:
+            bucket = self.pending.get(product_id) or []
+            if not 0 <= index < len(bucket):
+                return None
+            photo_id = bucket.pop(index)
+            if not bucket:
+                self.first_added.pop(product_id, None)
+            still = any(photo_id in b for b in self.pending.values())
+        if not still:
+            p = self.db.photo(photo_id)
+            if p and p["status"] == "queued" and not self._in_jobs(photo_id):
+                self.db.update_photo(photo_id, status="printed" if p.get("prints") else "ready")
+                self.bus.publish("photo", photo=self.db.photo(photo_id))
+        self.publish_state()
+        return photo_id
+
+    def restart_timers(self) -> None:
+        """Count down again from now (when the timer is switched back on)."""
+        with self.cond:
+            for pid in list(self.first_added):
+                self.first_added[pid] = time.time()
+            self.cond.notify_all()
+        self.publish_state()
+
+    def clear_sheet(self, product_id: str) -> int:
+        """Empty the sheet being filled; its photos go back to Waiting."""
+        n = 0
+        while self.remove_slot(product_id, 0) is not None:
+            n += 1
+        return n
+
+    def _in_jobs(self, photo_id: int) -> bool:
+        return any(photo_id in (self.db.job(j) or {}).get("photo_ids", []) for j in list(self.jobs))
+
+    def preview_sheet(self, product_id: str, max_px: int = 1000) -> bytes:
+        """JPEG of the sheet being filled, exactly as it will print (small)."""
+        import io
+
+        product = self.cfg.product(product_id)
+        with self.cond:
+            ids = list(self.pending.get(product_id) or [])
+        small = dict(product)
+        lay_w, lay_h = (float(v) for v in imaging.compute_layout(product)["sheet_in"])
+        small["dpi"] = max(30, min(int(product["dpi"]), int(max_px / max(lay_w, lay_h))))
+        pieces = []
+        for pid in ids:
+            p = self.db.photo(pid)
+            path = p and (p.get("thumb_path") or p.get("processed_path"))
+            pieces.append(Path(path) if path and Path(path).exists() else None)
+        sheet = imaging.compose_sheet(pieces, small)
+        if self.cfg.get("print.mirror"):
+            sheet = imaging.ImageOps.mirror(sheet)
+        buf = io.BytesIO()
+        sheet.save(buf, "JPEG", quality=85)
+        return buf.getvalue()
+
+    def printer_options(self, name: str) -> dict:
+        return dict((self.cfg.get("print.printer_options") or {}).get(name or "", {}) or {})
+
+    def print_test(self, printer: str, product_id: str | None = None) -> None:
+        """Print a calibration sheet (boxes where the pieces go + a 100 mm ruler) in the background."""
+        product = self.cfg.product(product_id) if product_id else self.cfg.product()
+
+        def run():
+            name = printer or "Default printer"
+            try:
+                sheet = imaging.calibration_sheet(product)
+                path = self.sheets_dir / "test_sheet.jpg"
+                sheet.save(path, "JPEG", quality=95, dpi=(int(product["dpi"]),) * 2)
+                self.backend().print_image(path, printer, "Dear Moments test sheet", self.cfg.get("print.scale", "fill"),
+                                           paper=self.paper_for(product), options=self.printer_options(printer))
+                self.bus.publish("alert", level="info", message=f"Test sheet sent to {name}. Measure the 100 mm line.")
+            except Exception as e:  # noqa: BLE001
+                log.exception("test print failed")
+                self.bus.publish("alert", level="error", message=f"Test sheet on {name} failed: {e}")
+
+        threading.Thread(target=run, daemon=True, name="test-print").start()
+
     # ---- operator controls ---------------------------------------------
     def pause(self, reason: str = "Paused by operator") -> None:
         with self.cond:
@@ -229,6 +309,7 @@ class PrintQueue:
     # ---- state for the dashboard ----------------------------------------
     def state(self) -> dict:
         wait = float(self.cfg.get("print.batch_wait_sec", 15))
+        timer = bool(self.cfg.get("print.batch_timer", True))
         products = self.cfg.get("products") or {}
         with self.cond:
             buckets = []
@@ -241,8 +322,9 @@ class PrintQueue:
                     "label": products[pid].get("label", pid),
                     "size_in": products[pid].get("size_in"),
                     "pending": len(bucket),
+                    "photo_ids": list(bucket),
                     "slots": imaging.sheet_slots(products[pid]),
-                    "seconds_left": max(0.0, wait - (time.time() - started)) if started else None,
+                    "seconds_left": (max(0.0, wait - (time.time() - started)) if started and timer else None),
                 })
             printers = [s.public(self._default_name) for s in self.printers.values()]
             active = self.cfg.get("active_product")
@@ -254,6 +336,8 @@ class PrintQueue:
                 "slots": imaging.sheet_slots(self.cfg.product()),
                 "seconds_left": act["seconds_left"] if act else None,
                 "jobs_waiting": len(self.jobs),
+                "timer": timer,
+                "batch_wait_sec": wait,
                 "paused": self.paused,
                 "pause_reason": self.pause_reason,
                 "printers": printers,
@@ -302,9 +386,10 @@ class PrintQueue:
             changed = False
             with self.cond:
                 wait = float(self.cfg.get("print.batch_wait_sec", 15))
+                timer = bool(self.cfg.get("print.batch_timer", True))
                 now = time.time()
                 for pid, started in list(self.first_added.items()):
-                    if now - started >= wait:
+                    if timer and now - started >= wait:
                         self._flush_locked(pid)
                         changed = True
                 if changed:
@@ -367,6 +452,8 @@ class PrintQueue:
             label = (f"{self.cfg.get('event.name', '')}  ·  sheet {job_id}  ·  "
                      + " ".join(f"#{i}" for i in ids[:30]) + (" …" if len(ids) > 30 else ""))
             sheet = imaging.compose_sheet(pieces, product, label=label)
+            if self.cfg.get("print.mirror"):  # sublimation / transfer paper
+                sheet = imaging.ImageOps.mirror(sheet)
             path = self.sheets_dir / f"sheet_{job_id:05d}.jpg"
             dpi = int(product["dpi"])
             sheet.save(path, "JPEG", quality=95, dpi=(dpi, dpi), subsampling=0)
@@ -377,8 +464,11 @@ class PrintQueue:
                 ok, text = backend.status(slot.name)
                 if not ok:
                     raise PrinterError(text)
-            backend.print_image(path, slot.name, f"StallSync sheet {job_id}", self.cfg.get("print.scale", "fill"),
-                                paper=self.paper_for(product))
+            copies = max(1, min(20, int(self.cfg.get("print.sheet_copies", 1) or 1)))
+            for n in range(copies):
+                title = f"Dear Moments sheet {job_id}" + (f" ({n + 1}/{copies})" if copies > 1 else "")
+                backend.print_image(path, slot.name, title, self.cfg.get("print.scale", "fill"),
+                                    paper=self.paper_for(product), options=self.printer_options(slot.name))
         except Exception as e:  # noqa: BLE001
             self._failed(job_id, slot, e)
             return

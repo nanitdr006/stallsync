@@ -1,6 +1,6 @@
 # Tests every push and builds the Windows installer. When main (or a v* tag) has a
 # version (stallsync/__init__.py) that has no GitHub Release yet, it publishes
-# StallSync-Setup-<version>.exe as release v<version> - that is what the app's
+# DearMoments-Setup-<version>.exe as release v<version> - that is what the app's
 # "Update" button downloads. To release: bump __version__ and push to main.
 name: build
 
@@ -65,38 +65,68 @@ jobs:
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
 
-      - name: Build StallSync.exe and the installer
+      - name: Build DearMoments.exe and the installer
         shell: pwsh
         run: ./packaging/build.ps1
 
       - name: Self-test the built exe (incl. a real print to Microsoft Print to PDF)
         shell: pwsh
         run: |
-          $p = Start-Process dist\StallSync\StallSync.exe -ArgumentList "--smoke-test", "$PWD\smoke-exe.json" -Wait -PassThru
+          $p = Start-Process dist\DearMoments\DearMoments.exe -ArgumentList "--smoke-test", "$PWD\smoke-exe.json" -Wait -PassThru
           Get-Content smoke-exe.json
           if ($p.ExitCode -ne 0) { throw "self-test failed ($($p.ExitCode))" }
           $r = Get-Content smoke-exe.json | ConvertFrom-Json
           if (-not $r.checks.face_detection) { throw "face detection is missing from the build" }
+          if (-not $r.checks.https_camera_page) { throw "HTTPS for the phone camera is missing from the build" }
           if (-not $r.checks.pdf_bytes -or $r.checks.pdf_bytes -is [string]) { throw "test print to PDF did not run" }
 
-      - name: Silent install test
+      - name: Fresh install test
         shell: pwsh
         run: |
-          $setup = Get-ChildItem dist\StallSync-Setup-*.exe | Select-Object -First 1
+          $setup = Get-ChildItem dist\DearMoments-Setup-*.exe | Select-Object -First 1
           $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
-          $exe = "$env:ProgramFiles\StallSync\StallSync.exe"
+          $exe = "$env:ProgramFiles\Dear Moments\DearMoments.exe"
           if (-not (Test-Path $exe)) { throw "not installed: $exe" }
-          if (-not (Test-Path "$env:SystemDrive\StallSync\templates")) { throw "data folder not created" }
+          if (-not (Test-Path "$env:SystemDrive\DearMoments\templates")) { throw "data folder not created" }
           $p = Start-Process $exe -ArgumentList "--smoke-test", "$PWD\smoke-installed.json" -Wait -PassThru
           Get-Content smoke-installed.json
           if ($p.ExitCode -ne 0) { throw "installed self-test failed" }
+          $p = Start-Process "$env:ProgramFiles\Dear Moments\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          Start-Sleep 3
+          if (Test-Path $exe) { throw "uninstall left the program behind" }
+          Remove-Item -Recurse -Force "$env:SystemDrive\DearMoments"
+
+      - name: Upgrade test (StallSync 3.0 -> this version, the way "Update now" runs it)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force old | Out-Null
+          gh release download v3.0.0 --repo "${{ github.repository }}" --pattern "StallSync-Setup-*.exe" --dir old
+          $old = Get-ChildItem old\StallSync-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process $old.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if (-not (Test-Path "$env:ProgramFiles\StallSync\StallSync.exe")) { throw "old version did not install" }
+          "event: {name: Upgrade check}" | Set-Content "$env:SystemDrive\StallSync\config.yaml"
+          $setup = Get-ChildItem dist\DearMoments-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/UPDATE=1" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "upgrade exit code $($p.ExitCode)" }
+          if (-not (Test-Path "$env:ProgramFiles\StallSync\DearMoments.exe")) { throw "new exe missing after upgrade" }
+          if (Test-Path "$env:ProgramFiles\StallSync\StallSync.exe") { throw "old exe left behind" }
+          if (-not (Select-String -Path "$env:SystemDrive\StallSync\config.yaml" -Pattern "Upgrade check" -Quiet)) { throw "settings were lost" }
+          Start-Sleep 8
+          $running = Get-Process DearMoments -ErrorAction SilentlyContinue
+          if (-not $running) { throw "the app did not start again after the update" }
+          $ping = Invoke-RestMethod http://127.0.0.1:8080/api/ping
+          if ($ping.version -ne "${{ steps.ver.outputs.version }}") { throw "running version is $($ping.version)" }
+          Write-Host "upgraded and running: $($ping.version)"
+          Stop-Process -Name DearMoments -Force
 
       - uses: actions/upload-artifact@v5
         with:
-          name: StallSync-Setup
+          name: DearMoments-Setup
           path: |
-            dist/StallSync-Setup-*.exe
+            dist/DearMoments-Setup-*.exe
             smoke-*.json
 
       - name: Publish the release
@@ -106,5 +136,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = "${{ steps.ver.outputs.version }}"
-          $setup = Get-ChildItem dist\StallSync-Setup-*.exe | Select-Object -First 1
-          gh release create "v$v" $setup.FullName --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "StallSync $v" --generate-notes
+          $setup = Get-ChildItem dist\DearMoments-Setup-*.exe | Select-Object -First 1
+          # same file under the old name, so StallSync 3.0 can find it with its "Update now" button
+          Copy-Item $setup.FullName "dist\StallSync-Setup-$v.exe"
+          gh release create "v$v" $setup.FullName "dist\StallSync-Setup-$v.exe" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Dear Moments $v" --generate-notes

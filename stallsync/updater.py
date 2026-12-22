@@ -1,8 +1,8 @@
 """One-click updates from GitHub Releases.
 
-The release build (GitHub Actions) attaches StallSync-Setup-<version>.exe to each
-release. Update = download that installer, start it silently, close StallSync.
-The installer replaces the program files only; C:\\StallSync (settings, events,
+The release build (GitHub Actions) attaches DearMoments-Setup-<version>.exe to each
+release. Update = download that installer, start it silently, close the app.
+The installer replaces the program files only; the data folder (settings, events,
 photos) is never touched.
 """
 from __future__ import annotations
@@ -34,17 +34,21 @@ def parse_version(v: str) -> tuple[int, int, int]:
 
 
 def pick_installer(assets: list[dict]) -> dict | None:
+    """The installer asset of a release: DearMoments-Setup-x.exe (StallSync-Setup-x.exe before 3.1)."""
+    found = {}
     for a in assets or []:
         n = str(a.get("name", "")).lower()
-        if n.startswith("stallsync-setup") and n.endswith(".exe"):
-            return a
-    return None
+        if n.endswith(".exe"):
+            for prefix in ("dearmoments-setup", "stallsync-setup"):
+                if n.startswith(prefix):
+                    found.setdefault(prefix, a)
+    return found.get("dearmoments-setup") or found.get("stallsync-setup")
 
 
 def fetch_latest(repo: str, current: str, timeout: float = 8.0) -> dict:
     url = f"https://api.github.com/repos/{repo}/releases/latest"
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
-                                               "User-Agent": f"StallSync/{current}"})
+                                               "User-Agent": f"DearMoments/{current}"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = json.load(r)
@@ -129,7 +133,7 @@ class Updater:
         inst = self.info["installer"]
         dest = Path(tempfile.gettempdir()) / inst["name"]
         try:
-            req = urllib.request.Request(inst["url"], headers={"User-Agent": f"StallSync/{self.current}"})
+            req = urllib.request.Request(inst["url"], headers={"User-Agent": f"DearMoments/{self.current}"})
             h = hashlib.sha256()
             got = 0
             last = 0.0

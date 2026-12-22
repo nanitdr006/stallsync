@@ -3,43 +3,129 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f1115">
-<title>Send photos</title>
+<meta name="theme-color" content="#fff9f4">
+<title>Dear Moments - send photos</title>
+<link rel="icon" href="/icon.png">
 <style>
-  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e8eaf0; --muted:#9098a9; --accent:#4f8cff; --ok:#2fbf71; --bad:#ef4f5a; --warn:#f2a93b; }
+  @font-face { font-family: "Fredoka"; src: url("/static/brand/fredoka.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }
+  :root { --bg:#fff9f4; --panel:#ffffff; --line:#efe3d8; --text:#3b0c2e; --muted:#7d6273; --accent:#f25a4c; --teal:#14a08d; --ok:#14a08d; --bad:#e0413a; --warn:#d98a00; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, Roboto, "Segoe UI", sans-serif; padding: 16px 16px 40px; max-width: 560px; margin: auto; }
-  h1 { font-size: 20px; margin: 4px 0 2px; } .muted { color: var(--muted); font-size: 14px; }
-  .name { display: flex; gap: 8px; align-items: center; margin: 14px 0; }
-  .name input { flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 16px; }
-  .big { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 22px; margin: 10px 0; border-radius: 14px;
-    font-size: 19px; font-weight: 700; border: 0; color: #fff; background: var(--accent); cursor: pointer; }
-  .big.alt { background: #262b36; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, Roboto, "Segoe UI", sans-serif; padding: 12px 16px 40px; max-width: 560px; margin: auto; }
+  .logo { display: block; width: min(300px, 78%); margin: 4px auto 6px; }
+  h1 { font: 600 22px/1.2 "Fredoka", system-ui, sans-serif; margin: 8px 0 2px; text-align: center; color: var(--text); }
+  .muted { color: var(--muted); font-size: 14px; } .center { text-align: center; }
+  .name { display: flex; gap: 8px; align-items: center; margin: 16px 0; }
+  .name input { flex: 1; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 16px; }
+  .big { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 22px; margin: 10px 0; border-radius: 18px;
+    font: 600 20px "Fredoka", system-ui, sans-serif; border: 0; color: #fff; background: var(--accent); cursor: pointer; box-shadow: 0 8px 20px rgba(242,90,76,.28); }
+  .big.alt { background: var(--teal); box-shadow: 0 8px 20px rgba(20,160,141,.25); flex-direction: column; gap: 2px; }
   .big input { display: none; }
   .status { display: flex; justify-content: space-between; margin: 16px 0 8px; font-size: 14px; }
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); margin-right: 6px; }
   .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
   .list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .item { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
+  .item { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
   .item img { width: 100%; height: 100%; object-fit: cover; }
-  .item .st { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 6px; font-size: 12px; font-weight: 600; background: rgba(0,0,0,.65); }
-  .item .bar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); transition: width .2s; }
-  .item.done .st { color: var(--ok); } .item.fail .st { color: var(--warn); }
-  .off { padding: 12px; border-radius: 10px; background: #3a1d22; border: 1px solid var(--bad); margin: 10px 0; }
+  .item .st { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 6px; font-size: 12px; font-weight: 600; color: #fff; background: rgba(59,12,46,.72); }
+  .item .bar { position: absolute; left: 0; bottom: 0; height: 3px; background: #f9c31b; transition: width .2s; }
+  .item.done .st { color: #9ff0e2; } .item.fail .st { color: #ffd27a; }
+  .off { padding: 12px; border-radius: 12px; background: #fde8e6; border: 1px solid var(--bad); margin: 10px 0; }
+  .big.cam { background: linear-gradient(135deg, #3b0c2e, #6b2457); box-shadow: 0 8px 20px rgba(59,12,46,.3); flex-direction: column; gap: 2px; }
+  .big.cam small, .big small { font: 500 13px system-ui, sans-serif; opacity: .85; }
+  .tip { padding: 10px 12px; border-radius: 12px; background: #fff3d6; border: 1px solid #f5d68b; font-size: 13.5px; margin: 6px 0; }
+  .tip b { font-weight: 700; }
+  a.big { text-decoration: none; }
+  /* ---- live camera ---- */
+  #camView { position: fixed; inset: 0; z-index: 50; background: #000; color: #fff; display: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #camView.on { display: block; }
+  #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #video.mirror { transform: scaleX(-1); }
+  .frame { position: absolute; border: 2px solid rgba(255,255,255,.9); border-radius: 6px; box-shadow: 0 0 0 9999px rgba(0,0,0,.42); pointer-events: none; transition: all .2s; }
+  .frame b { position: absolute; top: -26px; left: 0; font: 600 12px system-ui; background: rgba(242,90,76,.9); padding: 2px 8px; border-radius: 10px; white-space: nowrap; }
+  .grid3 { position: absolute; inset: 0; pointer-events: none; display: none;
+    background-image: linear-gradient(to right, rgba(255,255,255,.3) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,.3) 1px, transparent 1px);
+    background-size: 33.33% 33.33%; background-position: -1px -1px; }
+  .grid3.on { display: block; }
+  .ctop { position: absolute; top: 0; left: 0; right: 0; display: flex; gap: 6px; justify-content: space-between; padding: calc(10px + env(safe-area-inset-top)) 10px 10px; background: linear-gradient(rgba(0,0,0,.55), transparent); }
+  .cbtn { min-width: 44px; height: 44px; border-radius: 22px; border: 0; background: rgba(255,255,255,.16); color: #fff; font: 600 14px system-ui; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+  .cbtn.on { background: #f9c31b; color: #3b0c2e; }
+  .cbtn[hidden] { display: none; }
+  .cbot { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 16px calc(18px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgba(0,0,0,.65)); }
+  .zooms { display: flex; justify-content: center; gap: 8px; margin-bottom: 10px; }
+  .zooms button { width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(0,0,0,.45); color: #fff; font: 700 12px system-ui; }
+  .zooms button.on { color: #f9c31b; background: rgba(0,0,0,.7); }
+  .slider { display: flex; align-items: center; gap: 10px; margin: 0 4px 12px; font-size: 13px; }
+  .slider input { flex: 1; accent-color: #f9c31b; }
+  .slider[hidden] { display: none; }
+  .shootrow { display: flex; align-items: center; justify-content: space-between; }
+  .shutter { width: 78px; height: 78px; border-radius: 50%; border: 5px solid #fff; background: #f25a4c; box-shadow: 0 0 0 3px rgba(0,0,0,.25); }
+  .shutter:active { transform: scale(.93); background: #d8433a; }
+  .last { width: 54px; height: 54px; border-radius: 12px; border: 2px solid #fff; background: #222 center/cover; position: relative; }
+  .last span { position: absolute; top: -8px; right: -8px; min-width: 22px; height: 22px; border-radius: 11px; background: #14a08d; font: 700 12px/22px system-ui; text-align: center; padding: 0 5px; }
+  .flip { width: 54px; height: 54px; border-radius: 50%; border: 0; background: rgba(255,255,255,.18); color: #fff; font-size: 24px; }
+  .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+  .flash.go { animation: fl .35s ease-out; }
+  @keyframes fl { 0% { opacity: .9; } 100% { opacity: 0; } }
+  .focus { position: absolute; width: 70px; height: 70px; margin: -35px 0 0 -35px; border: 2px solid #f9c31b; border-radius: 10px; pointer-events: none; opacity: 0; transition: opacity .3s; }
+  .focus.on { opacity: 1; animation: fz .4s ease-out; }
+  @keyframes fz { 0% { transform: scale(1.4); } 100% { transform: scale(1); } }
+  .count { position: absolute; inset: 0; display: grid; place-items: center; font: 700 120px "Fredoka", system-ui; text-shadow: 0 4px 20px rgba(0,0,0,.6); pointer-events: none; }
+  .msg { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); background: rgba(0,0,0,.7); padding: 14px 18px; border-radius: 14px; max-width: 86%; text-align: center; font-size: 15px; }
+  .msg[hidden], .count[hidden] { display: none; }
+  .toastc { position: absolute; left: 50%; top: calc(70px + env(safe-area-inset-top)); transform: translateX(-50%); background: rgba(20,160,141,.92); padding: 6px 14px; border-radius: 20px; font: 600 13px system-ui; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  .toastc.on { opacity: 1; }
+  .foot { margin-top: 22px; text-align: center; color: var(--muted); font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
 </style>
 </head>
 <body>
-  <h1 id="title">Send photos to print</h1>
-  <div class="muted">Photos go straight to the stall laptop over Wi-Fi. No internet needed.</div>
+  <img class="logo" src="/static/brand/logo-compact.png" alt="Dear Moments">
+  <h1 id="title">Send your photos to print</h1>
+  <div class="muted center">They go straight to our stall over Wi-Fi. No internet needed.</div>
 
   <div class="name"><span class="muted">Your name</span><input id="device" placeholder="e.g. Ravi" maxlength="24" autocomplete="off"></div>
   <div class="off" id="off" hidden>Phone upload is turned off at the stall.</div>
 
-  <label class="big">📷 Take a photo<input type="file" id="cam" accept="image/*" capture="environment"></label>
-  <label class="big alt">🖼️ Choose from gallery<input type="file" id="pick" accept="image/*" multiple></label>
+  <button class="big cam" id="openCam" hidden>📸 Open camera<small>Zoom · flash · timer · magnet frame · sends every shot</small></button>
+  <a class="big cam" id="goSecure" hidden>📸 Open full camera<small>Opens the stall's camera page</small></a>
+  <div class="tip" id="secureTip" hidden>First time only: the phone warns that the connection is not private. That is normal here (the stall has no internet). Tap <b>Advanced</b>, then <b>Proceed</b> / <b>Visit this website</b>.</div>
+  <label class="big">📷 Phone camera (quick)<input type="file" id="cam" accept="image/*" capture="environment"></label>
+  <label class="big alt">🖼️ Choose from gallery<small>Photos from your own camera app</small><input type="file" id="pick" accept="image/*" multiple></label>
 
   <div class="status"><span><span class="dot" id="dot"></span><span id="conn">Checking connection…</span></span><span id="summary" class="muted"></span></div>
   <div class="list" id="list"></div>
+  <div class="foot">Every moment deserves to be kept.</div>
+
+  <div id="camView" aria-label="Camera">
+    <video id="video" playsinline muted autoplay></video>
+    <div class="grid3" id="grid3"></div>
+    <div class="frame" id="frame" hidden><b id="frameLabel"></b></div>
+    <div class="focus" id="focus"></div>
+    <div class="flash" id="flashFx"></div>
+    <div class="count" id="countdown" hidden></div>
+    <div class="msg" id="camMsg" hidden></div>
+    <div class="toastc" id="camToast"></div>
+    <div class="ctop">
+      <button class="cbtn" id="cClose" aria-label="Close">✕</button>
+      <div style="display:flex;gap:6px">
+        <button class="cbtn" id="cFlash" hidden>⚡ Off</button>
+        <button class="cbtn" id="cTimer">⏱ Off</button>
+        <button class="cbtn" id="cGrid">#</button>
+        <button class="cbtn on" id="cFrame">▢ Frame</button>
+        <button class="cbtn" id="cExpBtn" hidden>☀</button>
+      </div>
+    </div>
+    <div class="cbot">
+      <div class="slider" id="expRow" hidden><span>☀−</span><input type="range" id="exp"><span>☀+</span></div>
+      <div class="slider" id="zoomRow" hidden><span>1×</span><input type="range" id="zoom"><span id="zoomMax"></span></div>
+      <div class="zooms" id="zooms"></div>
+      <div class="shootrow">
+        <button class="last" id="cLast" aria-label="Sent photos"><span id="cSent">0</span></button>
+        <button class="shutter" id="shutter" aria-label="Take photo"></button>
+        <button class="flip" id="cFlip" aria-label="Switch camera">⟲</button>
+      </div>
+    </div>
+  </div>
 
 <script>
 "use strict";
@@ -71,6 +157,7 @@ async function loadConfig() {
     $("#title").textContent = CFG.event ? `${CFG.event}: send photos` : "Send photos to print";
     $("#off").hidden = CFG.enabled !== false;
     setConn(true);
+    setupCameraButtons();
   } catch (e) { setConn(false); }
 }
 function setConn(ok) { $("#dot").className = "dot " + (ok ? "ok" : "bad"); $("#conn").textContent = ok ? "Connected to stall" : "Not connected: join the stall Wi-Fi"; }
@@ -124,6 +211,189 @@ async function onFiles(files) {
   pump();
 }
 $("#cam").onchange = (e) => { onFiles([...e.target.files]); e.target.value = ""; };
+
+/* ===== live camera (needs HTTPS: phones only allow the camera on secure pages) ===== */
+const canLive = () => window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
+function setupCameraButtons() {
+  if (canLive()) { $("#openCam").hidden = false; $("#goSecure").hidden = true; $("#secureTip").hidden = true; return; }
+  if (CFG.https_port) {
+    const url = `https://${location.hostname}:${CFG.https_port}/up#camera`;
+    $("#goSecure").href = url; $("#goSecure").hidden = false; $("#secureTip").hidden = false;
+  }
+}
+const CAM = { stream: null, track: null, facing: localStorage.getItem("cam-facing") || "environment", torch: false, flash: "off",
+  timer: +(localStorage.getItem("cam-timer") || 0), grid: localStorage.getItem("cam-grid") === "1", frame: localStorage.getItem("cam-frame") !== "0",
+  caps: {}, ic: null, busy: false, sent: 0, wake: null, zoom: 1, pinch: null };
+function camToast(t) { const el = $("#camToast"); el.textContent = t; el.classList.add("on"); clearTimeout(camToast.t); camToast.t = setTimeout(() => el.classList.remove("on"), 1400); }
+function camMsg(t) { $("#camMsg").textContent = t || ""; $("#camMsg").hidden = !t; }
+async function openCamera() {
+  $("#camView").classList.add("on");
+  document.documentElement.style.overflow = "hidden";
+  try { if (navigator.wakeLock) CAM.wake = await navigator.wakeLock.request("screen"); } catch (e) {}
+  try { if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen({ navigationUI: "hide" }); } catch (e) {}
+  await startStream();
+  renderCamUI();
+}
+async function startStream() {
+  stopStream();
+  camMsg("Starting camera…");
+  try {
+    CAM.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: {
+      facingMode: { ideal: CAM.facing }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } } });
+  } catch (e) {
+    camMsg(e.name === "NotAllowedError" ? "Camera blocked. Allow the camera for this page in the browser settings, then try again." : "Camera could not start: " + e.message);
+    return;
+  }
+  camMsg("");
+  CAM.track = CAM.stream.getVideoTracks()[0];
+  const v = $("#video"); v.srcObject = CAM.stream; v.classList.toggle("mirror", CAM.facing === "user");
+  try { await v.play(); } catch (e) {}
+  CAM.caps = CAM.track.getCapabilities ? CAM.track.getCapabilities() : {};
+  CAM.ic = window.ImageCapture ? new ImageCapture(CAM.track) : null;
+  CAM.torch = false; CAM.zoom = CAM.caps.zoom ? (CAM.track.getSettings().zoom || CAM.caps.zoom.min || 1) : 1;
+  // continuous autofocus / exposure where the phone supports it
+  const adv = {};
+  if ((CAM.caps.focusMode || []).includes("continuous")) adv.focusMode = "continuous";
+  if ((CAM.caps.exposureMode || []).includes("continuous")) adv.exposureMode = "continuous";
+  if ((CAM.caps.whiteBalanceMode || []).includes("continuous")) adv.whiteBalanceMode = "continuous";
+  if (Object.keys(adv).length) try { await CAM.track.applyConstraints({ advanced: [adv] }); } catch (e) {}
+  if (CAM.ic && CAM.ic.getPhotoCapabilities) try { CAM.photoCaps = await CAM.ic.getPhotoCapabilities(); } catch (e) { CAM.photoCaps = null; }
+  v.onloadedmetadata = placeFrame; setTimeout(placeFrame, 300);
+  renderCamUI();
+}
+function stopStream() { if (CAM.stream) CAM.stream.getTracks().forEach((t) => t.stop()); CAM.stream = null; CAM.track = null; }
+function closeCamera() {
+  stopStream(); $("#camView").classList.remove("on"); document.documentElement.style.overflow = "";
+  try { CAM.wake && CAM.wake.release(); } catch (e) {} CAM.wake = null;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+function renderCamUI() {
+  const c = CAM.caps || {};
+  const flashModes = (CAM.photoCaps && CAM.photoCaps.fillLightMode) || [];
+  $("#cFlash").hidden = !(c.torch || flashModes.includes("flash"));
+  $("#cFlash").textContent = CAM.flash === "on" ? "⚡ On" : CAM.flash === "auto" ? "⚡ Auto" : CAM.flash === "torch" ? "🔦 Light" : "⚡ Off";
+  $("#cFlash").classList.toggle("on", CAM.flash !== "off");
+  $("#cTimer").textContent = CAM.timer ? `⏱ ${CAM.timer}s` : "⏱ Off"; $("#cTimer").classList.toggle("on", !!CAM.timer);
+  $("#cGrid").classList.toggle("on", CAM.grid); $("#grid3").classList.toggle("on", CAM.grid);
+  $("#cFrame").classList.toggle("on", CAM.frame); $("#frame").hidden = !CAM.frame;
+  $("#cExpBtn").hidden = !c.exposureCompensation;
+  if (c.exposureCompensation) { const e = $("#exp"); e.min = c.exposureCompensation.min; e.max = c.exposureCompensation.max; e.step = c.exposureCompensation.step || 0.1; }
+  if (c.zoom) {
+    const z = $("#zoom"); z.min = c.zoom.min; z.max = c.zoom.max; z.step = c.zoom.step || 0.1; z.value = CAM.zoom;
+    $("#zoomMax").textContent = `${Math.round(c.zoom.max)}×`;
+    const stops = [c.zoom.min, 1, 2, 3, 5].filter((v, i, a) => v >= c.zoom.min && v <= c.zoom.max && a.indexOf(v) === i).slice(0, 5);
+    $("#zooms").innerHTML = stops.map((v) => `<button data-z="${v}" class="${Math.abs(CAM.zoom - v) < 0.05 ? "on" : ""}">${v < 1 ? v.toFixed(1) : v}×</button>`).join("");
+  } else $("#zooms").innerHTML = "";
+  $("#cFlip").hidden = false;
+  $("#cSent").textContent = CAM.sent;
+  placeFrame();
+}
+function placeFrame() {
+  const f = CFG.frame; const v = $("#video");
+  if (!f || !v.videoWidth) return;
+  const W = innerWidth, H = innerHeight;
+  // area of the video that is visible (object-fit: cover)
+  const s = Math.max(W / v.videoWidth, H / v.videoHeight);
+  const vw = v.videoWidth * s, vh = v.videoHeight * s;
+  const visW = Math.min(W, vw), visH = Math.min(H, vh);
+  let a = f.aspect;
+  if (f.match_orientation && a !== 1 && (visW > visH) !== (a > 1)) a = 1 / a;  // the stall turns pieces to fit
+  let fw = visW * 0.86, fh = fw / a;
+  const maxH = visH * 0.62; if (fh > maxH) { fh = maxH; fw = fh * a; }
+  Object.assign($("#frame").style, { width: fw + "px", height: fh + "px", left: (W - fw) / 2 + "px", top: (H - fh) / 2 - H * 0.04 + "px" });
+  $("#frameLabel").textContent = f.label || "";
+}
+window.addEventListener("resize", () => setTimeout(placeFrame, 200));
+async function setZoom(z) {
+  const c = CAM.caps.zoom; if (!c || !CAM.track) return;
+  CAM.zoom = Math.max(c.min, Math.min(c.max, z));
+  try { await CAM.track.applyConstraints({ advanced: [{ zoom: CAM.zoom }] }); } catch (e) {}
+  $("#zoom").value = CAM.zoom;
+  $$z().forEach((b) => b.classList.toggle("on", Math.abs(+b.dataset.z - CAM.zoom) < 0.05));
+}
+const $$z = () => [...document.querySelectorAll("#zooms button")];
+$("#zooms").onclick = (e) => { const b = e.target.closest("[data-z]"); if (b) { setZoom(+b.dataset.z); $("#zoomRow").hidden = false; } };
+$("#zoom").oninput = (e) => setZoom(+e.target.value);
+$("#exp").oninput = async (e) => { try { await CAM.track.applyConstraints({ advanced: [{ exposureCompensation: +e.target.value }] }); } catch (err) {} };
+$("#cExpBtn").onclick = () => { $("#expRow").hidden = !$("#expRow").hidden; $("#cExpBtn").classList.toggle("on", !$("#expRow").hidden); };
+$("#cClose").onclick = closeCamera;
+$("#cLast").onclick = closeCamera;
+$("#openCam").onclick = openCamera;
+$("#cFlip").onclick = async () => { CAM.facing = CAM.facing === "user" ? "environment" : "user"; localStorage.setItem("cam-facing", CAM.facing); await startStream(); };
+$("#cGrid").onclick = () => { CAM.grid = !CAM.grid; localStorage.setItem("cam-grid", CAM.grid ? "1" : "0"); renderCamUI(); };
+$("#cFrame").onclick = () => { CAM.frame = !CAM.frame; localStorage.setItem("cam-frame", CAM.frame ? "1" : "0"); renderCamUI(); };
+$("#cTimer").onclick = () => { CAM.timer = { 0: 3, 3: 10, 10: 0 }[CAM.timer] ?? 0; localStorage.setItem("cam-timer", CAM.timer); renderCamUI(); };
+$("#cFlash").onclick = async () => {
+  const modes = ["off"];
+  const fl = (CAM.photoCaps && CAM.photoCaps.fillLightMode) || [];
+  if (fl.includes("auto")) modes.push("auto");
+  if (fl.includes("flash")) modes.push("on");
+  if (CAM.caps.torch) modes.push("torch");
+  CAM.flash = modes[(modes.indexOf(CAM.flash) + 1) % modes.length];
+  const torch = CAM.flash === "torch";
+  if (CAM.caps.torch && torch !== CAM.torch) { try { await CAM.track.applyConstraints({ advanced: [{ torch }] }); CAM.torch = torch; } catch (e) {} }
+  renderCamUI();
+};
+// tap to focus (where the phone supports it), pinch to zoom
+$("#video").addEventListener("pointerdown", async (e) => {
+  if (e.isPrimary === false) return;
+  const f = $("#focus"); f.style.left = e.clientX + "px"; f.style.top = e.clientY + "px";
+  f.classList.remove("on"); void f.offsetWidth; f.classList.add("on"); setTimeout(() => f.classList.remove("on"), 900);
+  const c = CAM.caps;
+  if (c.pointsOfInterest || (c.focusMode || []).includes("single-shot")) {
+    const v = $("#video"); const r = v.getBoundingClientRect();
+    let x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height; if (CAM.facing === "user") x = 1 - x;
+    const adv = {}; if (c.pointsOfInterest) adv.pointsOfInterest = [{ x, y }]; if ((c.focusMode || []).includes("single-shot")) adv.focusMode = "single-shot";
+    try { await CAM.track.applyConstraints({ advanced: [adv] }); } catch (err) {}
+  }
+});
+$("#camView").addEventListener("touchstart", (e) => { if (e.touches.length === 2) CAM.pinch = { d: dist(e.touches), z: CAM.zoom }; }, { passive: true });
+$("#camView").addEventListener("touchmove", (e) => { if (CAM.pinch && e.touches.length === 2 && CAM.caps.zoom) setZoom(CAM.pinch.z * dist(e.touches) / CAM.pinch.d); }, { passive: true });
+$("#camView").addEventListener("touchend", () => (CAM.pinch = null));
+const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1;
+// volume keys do not reach web pages; Enter / space on a Bluetooth shutter remote do
+document.addEventListener("keydown", (e) => { if ($("#camView").classList.contains("on") && (e.key === "Enter" || e.key === " " || e.key === "AudioVolumeUp" || e.key === "AudioVolumeDown")) { e.preventDefault(); shoot(); } });
+$("#shutter").onclick = () => shoot();
+async function shoot() {
+  if (CAM.busy || !CAM.track) return;
+  CAM.busy = true;
+  try {
+    for (let n = CAM.timer; n > 0; n--) { $("#countdown").textContent = n; $("#countdown").hidden = false; beepC(660, 60); await sleep(1000); }
+    $("#countdown").hidden = true;
+    const blob = await grab();
+    $("#flashFx").classList.remove("go"); void $("#flashFx").offsetWidth; $("#flashFx").classList.add("go");
+    beepC(1200, 40); if (navigator.vibrate) navigator.vibrate(30);
+    if (!blob) { camToast("Could not take the photo, try again"); return; }
+    const url = URL.createObjectURL(blob); $("#cLast").style.backgroundImage = `url(${url})`;
+    CAM.sent++; $("#cSent").textContent = CAM.sent;
+    const file = new File([blob], `cam_${Date.now()}.jpg`, { type: "image/jpeg" });
+    onFiles([file]);
+    camToast("Sending to the stall ✓");
+  } finally { CAM.busy = false; $("#countdown").hidden = true; }
+}
+async function grab() {
+  // full-resolution photo where the phone supports it (Android Chrome); else a frame of the live view
+  if (CAM.ic && CAM.ic.takePhoto && CAM.facing !== "user") {
+    try {
+      const opts = {};
+      const fl = (CAM.photoCaps && CAM.photoCaps.fillLightMode) || [];
+      if (CAM.flash === "on" && fl.includes("flash")) opts.fillLightMode = "flash";
+      else if (CAM.flash === "auto" && fl.includes("auto")) opts.fillLightMode = "auto";
+      else if (fl.includes("off")) opts.fillLightMode = "off";
+      const b = await Promise.race([CAM.ic.takePhoto(opts), sleep(6000).then(() => null)]);
+      if (b && b.size > 50000) return b;
+    } catch (e) {}
+  }
+  const v = $("#video"); if (!v.videoWidth) return null;
+  const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
+  const x = c.getContext("2d");
+  if (CAM.facing === "user") { x.translate(c.width, 0); x.scale(-1, 1); }  // selfie: save as seen
+  x.drawImage(v, 0, 0);
+  return new Promise((res) => c.toBlob(res, "image/jpeg", 0.93));
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let actx; function beepC(f, ms) { try { actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = f; g.gain.value = 0.06; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + ms / 1000); } catch (e) {} }
+document.addEventListener("visibilitychange", () => { if (document.hidden && CAM.stream) stopStream(); else if (!document.hidden && $("#camView").classList.contains("on") && !CAM.stream) startStream(); });
 $("#pick").onchange = (e) => { onFiles([...e.target.files]); e.target.value = ""; };
 
 function send(it) {
@@ -163,6 +433,7 @@ async function pump() {
 
 (async () => {
   await loadConfig();
+  if (location.hash === "#camera" && canLive()) openCamera();
   const saved = (await store("all")) || [];
   for (const s of saved) { const it = { key: s.key, blob: s.blob, name: s.name, state: "queued", tries: 0 }; items.push(it); addTile(it); }
   pump();

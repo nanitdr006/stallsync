@@ -1,8 +1,8 @@
 @echo off
-title StallSync - install
+title Dear Moments - install
 cd /d "%~dp0"
 echo.
-echo  Installing StallSync (needs internet once, for the downloads)...
+echo  Installing Dear Moments (needs internet once, for the downloads)...
 echo.
 set PY=
 where py >nul 2>nul && set PY=py -3

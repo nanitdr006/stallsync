@@ -1,4 +1,4 @@
-"""Start StallSync: python -m stallsync [--config config.yaml]"""
+"""Start Dear Moments: python -m stallsync [--config config.yaml]"""
 from __future__ import annotations
 
 import argparse
@@ -9,7 +9,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-from . import __version__, imaging
+from . import APP_NAME, __version__, imaging
 from .config import Config, ConfigError
 from .db import DB
 from .events import EventBus
@@ -113,6 +113,8 @@ class Hub:
             "ips": ips,
             "dashboard": f"http://{ips[0]}:{port}/",
             "upload": f"http://{ips[0]}:{port}/up",
+            "camera": (f"https://{ips[0]}:{self.cfg.get('server.https_port')}/up#camera"
+                       if self.cfg.get("server.https_port") else ""),
             "local": f"http://127.0.0.1:{port}/",
         }
 
@@ -237,11 +239,11 @@ def run_tray(hub, server, url: str) -> bool:
     menu = pystray.Menu(
         pystray.MenuItem("Open dashboard", lambda *_: open_dashboard(url), default=True),
         pystray.MenuItem(f"Phones: {upload}", None, enabled=False),
-        pystray.MenuItem("Open StallSync folder", open_folder),
+        pystray.MenuItem("Open data folder", open_folder),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Quit StallSync", quit_app),
+        pystray.MenuItem(f"Quit {APP_NAME}", quit_app),
     )
-    icon = pystray.Icon("StallSync", make_icon(64), f"StallSync {__version__}", menu)
+    icon = pystray.Icon("DearMoments", make_icon(64), f"{APP_NAME} {__version__}", menu)
     hub.tray = icon
     icon.run()
     return True
@@ -250,11 +252,36 @@ def run_tray(hub, server, url: str) -> bool:
 # ---------------------------------------------------------------------------
 # entry point
 # ---------------------------------------------------------------------------
+def start_https(app, cfg, hub):
+    """Second web server on HTTPS (same app) so phones may use the live camera. None if off."""
+    port = int(cfg.get("server.https_port", 8443) or 0)
+    if not port or not port_free(port):
+        if port:
+            log.warning("HTTPS port %s is busy: live camera off", port)
+        return None
+    try:
+        import uvicorn
+
+        from .tls import ensure_cert
+
+        pair = ensure_cert(cfg.path.resolve().parent / "tls", hub.urls().get("ips"))
+        if not pair:
+            return None
+        srv = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning", ws_ping_interval=20,
+                                            log_config=None, ssl_certfile=str(pair[0]), ssl_keyfile=str(pair[1])))
+        srv.install_signal_handlers = lambda: None
+        threading.Thread(target=srv.run, daemon=True, name="https").start()
+        return srv
+    except Exception:  # noqa: BLE001
+        log.exception("HTTPS (live camera) could not start")
+        return None
+
+
 def main(argv: list[str] | None = None) -> None:
     from .config import data_dir
 
     ap = argparse.ArgumentParser(prog="stallsync", description="Offline live photo-to-print hub")
-    ap.add_argument("--config", default=None, help="path to config.yaml (default: the StallSync data folder)")
+    ap.add_argument("--config", default=None, help="path to config.yaml (default: the data folder)")
     ap.add_argument("--no-browser", action="store_true", help="do not open the dashboard")
     ap.add_argument("--console", action="store_true", help="no tray icon; log to this window (Ctrl+C stops)")
     ap.add_argument("--smoke-test", metavar="RESULT_JSON", help="run a self-test and write the result (used by the build)")
@@ -274,11 +301,11 @@ def main(argv: list[str] | None = None) -> None:
     cfg_path = Path(args.config) if args.config else data_dir() / "config.yaml"
     use_tray = frozen and sys.platform == "win32" and not args.console
     setup_logging(cfg_path.parent, console=not use_tray)
-    log.info("StallSync %s starting (data: %s)", __version__, cfg_path.parent)
+    log.info("%s %s starting (data: %s)", APP_NAME, __version__, cfg_path.parent)
     try:
         cfg = Config(cfg_path)
     except (ConfigError, OSError) as e:
-        show_error("StallSync could not start", f"Problem in {cfg_path}:\n\n{e}")
+        show_error(f"{APP_NAME} could not start", f"Problem in {cfg_path}:\n\n{e}")
         sys.exit(2)
 
     port = int(cfg.get("server.port", 8080))
@@ -287,7 +314,7 @@ def main(argv: list[str] | None = None) -> None:
         open_dashboard(local)
         return
     if not port_free(port):
-        show_error("StallSync could not start",
+        show_error(f"{APP_NAME} could not start",
                    f"Port {port} is used by another program.\n\nClose it, or change server.port in\n{cfg_path}")
         sys.exit(3)
 
@@ -305,9 +332,13 @@ def main(argv: list[str] | None = None) -> None:
 
     def request_exit() -> None:
         server.should_exit = True
+        if https is not None:
+            https.should_exit = True
         tray = getattr(hub, "tray", None)
         if tray is not None:
             tray.stop()
+
+    https = start_https(app, cfg, hub)
 
     hub.updater = Updater(cfg, hub.bus, __version__, on_exit=request_exit)
     if cfg.get("update.auto_check", True):
@@ -316,10 +347,12 @@ def main(argv: list[str] | None = None) -> None:
     urls = hub.urls()
     if not use_tray:
         line = "=" * 64
-        print(f"\n{line}\n  StallSync {__version__}  -  event: {cfg.get('event.name')}\n{line}")
+        print(f"\n{line}\n  {APP_NAME} {__version__}  -  event: {cfg.get('event.name')}\n{line}")
         print(f"  Dashboard (this laptop) : {local}")
         for ip in urls["ips"]:
             print(f"  Phones upload page      : http://{ip}:{port}/up")
+        if https is not None:
+            print(f"  Phones live camera      : https://{urls['ips'][0] if urls['ips'] else 'LAPTOP-IP'}:{cfg.get('server.https_port')}/up#camera")
         print(f"  Data folder             : {cfg_path.parent}")
         print(f"{line}\n  Keep this window open. Press Ctrl+C to stop.\n")
 
@@ -345,7 +378,7 @@ def main(argv: list[str] | None = None) -> None:
             server.run()
     finally:
         hub.stop()
-        log.info("StallSync stopped")
+        log.info("%s stopped", APP_NAME)
 
 
 if __name__ == "__main__":

@@ -1,2 +1,4 @@
-"""StallSync - offline live photo-to-print hub for event stalls."""
-__version__ = "3.0.0"
+"""Dear Moments (internal package name: stallsync) - offline live photo-to-print for magnet stalls."""
+__version__ = "3.1.0"
+APP_NAME = "Dear Moments"
+TAGLINE = "Every moment deserves to be kept."

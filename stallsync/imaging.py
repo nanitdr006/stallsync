@@ -35,12 +35,32 @@ _local = threading.local()
 PRESETS = {
     # brightness, contrast, saturation, sharpness, warmth
     "none": (1.0, 1.0, 1.0, 1.0, 0),
+    "vivid": (1.02, 1.12, 1.3, 1.2, 0),
+    "warm": (1.03, 1.03, 1.05, 1.05, 14),
+    "cool": (1.02, 1.04, 1.0, 1.05, -12),
     "indoor": (1.12, 1.05, 1.08, 1.1, 6),
     "outdoor": (1.0, 1.08, 1.12, 1.15, 0),
-    "warm": (1.03, 1.03, 1.05, 1.05, 14),
-    "vivid": (1.02, 1.12, 1.3, 1.2, 0),
+    "soft": (1.05, 0.9, 0.95, 0.9, 4),
     "bw": (1.03, 1.15, 0.0, 1.1, 0),
+    "sepia": (1.04, 1.05, 0.0, 1.05, 0),
 }
+ADJUST_KEYS = ("preset", "auto", "brightness", "contrast", "saturation", "sharpness", "warmth")
+
+
+def clean_adjust(adj: dict | None) -> dict | None:
+    """Keep only known keys with values in a safe range (None = use the event's default look)."""
+    if adj is None:
+        return None
+    lim = {"brightness": (0.3, 2.0), "contrast": (0.3, 2.0), "saturation": (0.0, 2.5),
+           "sharpness": (0.0, 3.0), "warmth": (-60, 60)}
+    out = {"preset": adj.get("preset") if adj.get("preset") in PRESETS else "none", "auto": bool(adj.get("auto"))}
+    for k, (lo, hi) in lim.items():
+        try:
+            v = float(adj.get(k, 0 if k == "warmth" else 1.0))
+        except (TypeError, ValueError):
+            v = 0 if k == "warmth" else 1.0
+        out[k] = min(hi, max(lo, v))
+    return out
 
 
 def inches_to_px(inches: float, dpi: int) -> int:
@@ -133,7 +153,11 @@ def fit_photo(im: Image.Image, size: tuple[int, int], mode: str, manual: list | 
 # colour
 # ---------------------------------------------------------------------------
 def adjust(im: Image.Image, adj: dict) -> Image.Image:
-    b, c, s, sh, warm = PRESETS.get(adj.get("preset", "none"), PRESETS["none"])
+    preset = adj.get("preset", "none")
+    b, c, s, sh, warm = PRESETS.get(preset, PRESETS["none"])
+    if adj.get("auto"):
+        im = ImageOps.autocontrast(im, cutoff=0.7, preserve_tone=True)
+    warm += float(adj.get("warmth", 0) or 0)
     b *= float(adj.get("brightness", 1.0))
     c *= float(adj.get("contrast", 1.0))
     s *= float(adj.get("saturation", 1.0))
@@ -146,10 +170,13 @@ def adjust(im: Image.Image, adj: dict) -> Image.Image:
         im = ImageEnhance.Color(im).enhance(s)
     if abs(sh - 1) > 1e-3:
         im = ImageEnhance.Sharpness(im).enhance(sh)
+    if preset == "sepia":
+        im = ImageOps.colorize(im.convert("L"), black=(38, 22, 12), white=(255, 240, 214), mid=(162, 124, 88))
+    warm = int(round(warm))
     if warm:
         r, g, bl = im.split()
-        r = r.point(lambda v: min(255, v + warm))
-        bl = bl.point(lambda v: max(0, v - warm))
+        r = r.point(lambda v: min(255, v + warm) if warm > 0 else max(0, v + warm // 2))
+        bl = bl.point(lambda v: max(0, v - warm) if warm > 0 else min(255, v - warm))
         im = Image.merge("RGB", (r, g, bl))
     return im
 
@@ -337,6 +364,43 @@ def compose_sheet(pieces: list[Path | None], product: dict, label: str = "") -> 
         y = min(y, sh - size - 4)
         d.text((left + px(0.25) if product["sheet"].get("cut_marks") else left, y), label,
                font=font, fill=(140, 140, 140))
+    return sheet
+
+
+def calibration_sheet(product: dict) -> Image.Image:
+    """Test sheet: an outline where each piece goes, plus 100 mm rulers to check the print size."""
+    dpi = int(product["dpi"])
+    lay = compute_layout(product)
+    px = lambda v: inches_to_px(v, dpi)  # noqa: E731
+    sw, sh = px(lay["sheet_in"][0]), px(lay["sheet_in"][1])
+    cw, ch = px(lay["piece_in"][0]), px(lay["piece_in"][1])
+    sheet = Image.new("RGB", (sw, sh), (255, 255, 255))
+    d = ImageDraw.Draw(sheet)
+    font = get_font(max(12, dpi // 9))
+    for i, (x, y) in enumerate(lay["cells"]):
+        x, y = px(x), px(y)
+        d.rectangle([x, y, x + cw - 1, y + ch - 1], outline=(120, 120, 120), width=max(2, dpi // 150))
+        cx, cy, t = x + cw // 2, y + ch // 2, max(8, dpi // 12)
+        d.line([(cx - t, cy), (cx + t, cy)], fill=(160, 160, 160), width=2)
+        d.line([(cx, cy - t), (cx, cy + t)], fill=(160, 160, 160), width=2)
+        d.text((x + dpi // 20, y + dpi // 25), str(i + 1), font=font, fill=(150, 150, 150))
+    mm = 100 if min(sw, sh) > px(110 / 25.4) else 50
+    length = px(mm / 25.4)
+    red = (230, 60, 50)
+    x0, y0 = (sw - length) // 2, sh // 2
+    d.line([(x0, y0), (x0 + length, y0)], fill=red, width=max(3, dpi // 100))
+    for k in range(0, mm + 1, 10):
+        xx = x0 + px(k / 25.4)
+        d.line([(xx, y0 - dpi // 12), (xx, y0 + dpi // 12)], fill=red, width=2)
+    d.text((x0, y0 + dpi // 10), f"{mm} mm: measure this line", font=font, fill=red)
+    vx, vy = sw // 2, (sh - length) // 2
+    d.line([(vx, vy), (vx, vy + length)], fill=red, width=max(3, dpi // 100))
+    for k in range(0, mm + 1, 10):
+        yy = vy + px(k / 25.4)
+        d.line([(vx - dpi // 12, yy), (vx + dpi // 12, yy)], fill=red, width=2)
+    w_in, h_in = lay["piece_in"]
+    d.text((dpi // 10, dpi // 10), f"Dear Moments test sheet  ·  {product.get('label', '')}  ·  "
+           f"{lay['count']} pieces of {w_in:g} x {h_in:g} in", font=font, fill=(90, 90, 90))
     return sheet
 
 

@@ -230,3 +230,169 @@ def test_smoke_test_runs(tmp_path):
 def test_face_model_available_when_opencv_installed():
     pytest.importorskip("cv2")
     assert imaging.HAVE_CV2, "OpenCV is installed but has no face model (OpenCV 5 dropped it): keep opencv < 5"
+
+
+# ---------- v3.1: Dear Moments -------------------------------------------------
+from stallsync.tls import ensure_cert  # noqa: E402
+
+
+def add_photo(client, color=(200, 80, 60)):
+    r = client.post("/api/upload", files=[("files", (f"p{color}.jpg", jpeg_bytes(1500, 1000, color=color), "image/jpeg"))], data={"device": "t"})
+    pid = r.json()["results"][0]["id"]
+    assert wait_for(lambda: client.hub.db.photo(pid)["status"] in ("ready", "queued", "printed"), 20)
+    return pid
+
+
+def test_colour_look_per_photo_and_bulk(client):
+    h = client.hub
+    h.cfg.update({"print": {"mode": "approve"}})
+    a, b = add_photo(client), add_photo(client, (40, 90, 200))
+    assert h.db.photo(a)["adjust"] is None
+    # live preview of a look, without saving
+    r = client.get(f"/api/photos/{a}/look.jpg", params={"adj": json.dumps({"preset": "bw"}), "size": 300})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    with Image.open(io.BytesIO(r.content)) as im:
+        px = im.convert("RGB").getpixel((im.width // 2, im.height // 2))
+        assert max(px) - min(px) < 12  # black & white
+    # one photo
+    r = client.post("/api/photos/adjust", json={"ids": [a], "adjust": {"preset": "warm", "brightness": 9, "warmth": 20}})
+    assert r.json()["count"] == 1
+    look = h.db.photo(a)["adjust"]
+    assert look["preset"] == "warm" and look["brightness"] == 2.0 and look["warmth"] == 20  # clamped to the safe range
+    assert any(p["adjust"] for p in h.db.photos())  # list decodes it too
+    # all waiting photos, and save as default for new photos
+    r = client.post("/api/photos/adjust", json={"scope": "waiting", "adjust": {"preset": "vivid"}, "make_default": True})
+    assert r.json()["count"] == 2 and h.cfg.get("adjust.preset") == "vivid"
+    # back to the default look
+    client.post("/api/photos/adjust", json={"ids": [b], "adjust": None})
+    assert h.db.photo(b)["adjust"] is None
+    # colour and crop saved together, then printed
+    client.post("/api/photos/adjust", json={"ids": [b], "adjust": {"preset": "cool"}, "crop": [0.1, 0.1, 0.5, 0.5], "print_copies": 2})
+    assert wait_for(lambda: h.db.photo(b)["status"] in ("queued", "printed"), 20)
+    assert h.db.photo(b)["crop"] == [0.1, 0.1, 0.5, 0.5]
+
+
+def test_new_looks_change_the_picture():
+    im = Image.new("RGB", (40, 40), (120, 120, 120))
+    assert imaging.adjust(im, {"preset": "sepia"}).getpixel((5, 5)) != (120, 120, 120)
+    warm = imaging.adjust(im, {"warmth": 20}).getpixel((5, 5))
+    cool = imaging.adjust(im, {"warmth": -20}).getpixel((5, 5))
+    assert warm[0] > warm[2] and cool[2] > cool[0]
+    dull = Image.linear_gradient("L").resize((40, 40)).point(lambda v: 100 + v // 5).convert("RGB")
+    fixed = imaging.adjust(dull, {"auto": True})
+    assert max(fixed.getdata())[0] - min(fixed.getdata())[0] > 150
+    assert imaging.clean_adjust({"preset": "nope", "contrast": "x"}) == {**imaging.clean_adjust({}), "preset": "none"}
+
+
+def test_bulk_actions(client):
+    h = client.hub
+    h.cfg.update({"active_product": "magnet_2x2_a4", "print": {"mode": "approve", "batch_timer": False}})
+    ids = [add_photo(client, (i * 40, 100, 100)) for i in range(1, 4)]
+    r = client.post("/api/photos/bulk", json={"ids": ids[:2], "action": "print", "copies": 2})
+    assert r.json()["count"] == 2
+    q = h.queue.state()
+    bucket = next(b for b in q["buckets"] if b["product"] == "magnet_2x2_a4")
+    assert bucket["photo_ids"] == [ids[0], ids[0], ids[1], ids[1]]
+    assert client.post("/api/photos/bulk", json={"ids": [ids[2]], "action": "reject"}).json()["count"] == 1
+    assert h.db.photo(ids[2])["status"] == "rejected"
+    assert client.post("/api/photos/bulk", json={"ids": [ids[2]], "action": "restore"}).json()["count"] == 1
+    r = client.post("/api/photos/bulk", json={"ids": [ids[2]], "action": "product", "product": "photo_4x6"})
+    assert r.json()["count"] == 1 and h.db.photo(ids[2])["product"] == "photo_4x6"
+    assert client.post("/api/photos/bulk", json={"ids": ids, "action": "explode"}).status_code == 400
+
+
+def test_sheet_preview_remove_and_timer_off(client):
+    h = client.hub
+    h.cfg.update({"active_product": "magnet_2x2_a4", "print": {"mode": "approve", "batch_timer": False, "batch_wait_sec": 0.3}})
+    a, b = add_photo(client), add_photo(client, (30, 160, 90))
+    client.post(f"/api/photos/{a}/print", json={"copies": 1})
+    client.post(f"/api/photos/{b}/print", json={"copies": 1})
+    import time
+    time.sleep(1.2)  # longer than the wait: with the timer off nothing prints
+    st = client.get("/api/state").json()
+    bucket = st["queue"]["buckets"][0]
+    assert st["queue"]["timer"] is False and bucket["seconds_left"] is None and bucket["pending"] == 2
+    assert not h.db.jobs()
+    prod = st["products"]["magnet_2x2_a4"]
+    assert len(prod["cells"]) == prod["slots"] == 15 and prod["piece_in"]
+    # live preview is the real sheet: white A4 with the two pieces in the first cells
+    r = client.get("/api/sheet/preview.jpg", params={"product": "magnet_2x2_a4"})
+    with Image.open(io.BytesIO(r.content)) as im:
+        assert abs(im.width / im.height - 8.27 / 11.69) < 0.01 and max(im.size) <= 1000
+        x, y = prod["cells"][1]
+        k = im.width / prod["sheet_in"][0]
+        g = im.convert("RGB").getpixel((int((x + 1) * k), int((y + 1) * k)))
+        assert g[1] > g[0]  # the green photo sits in the second cell
+        assert im.convert("RGB").getpixel((5, 5)) == (255, 255, 255)
+    # take the first piece off: it goes back to Waiting
+    r = client.post("/api/sheet/remove", json={"product": "magnet_2x2_a4", "index": 0})
+    assert r.status_code == 200 and r.json()["buckets"][0]["photo_ids"] == [b]
+    assert h.db.photo(a)["status"] == "ready"
+    assert client.post("/api/sheet/remove", json={"product": "magnet_2x2_a4", "index": 5}).status_code == 409
+    client.post("/api/sheet/clear", json={"product": "magnet_2x2_a4"})
+    assert not h.queue.state()["buckets"] and h.db.photo(b)["status"] == "ready"
+    # timer back on: a part-filled sheet prints by itself
+    client.post("/api/settings", json={"print": {"batch_timer": True}})
+    client.post(f"/api/photos/{a}/print", json={"copies": 1})
+    assert wait_for(lambda: h.db.jobs(status="done"), 20)
+
+
+def test_mirror_sheet_copies_and_printer_options(client):
+    h = client.hub
+    h.cfg.update({"active_product": "photo_4x6", "print": {
+        "mode": "auto", "mirror": True, "sheet_copies": 3,
+        "printer_options": {"": {"quality": "high", "offset_x_mm": 1.5}}}})
+    calls = []
+    b = h.queue.backend()
+    b.print_image = lambda path, printer, title, scale, **kw: calls.append((title, kw))
+    add_photo(client)
+    assert wait_for(lambda: len(calls) == 3, 20)
+    assert calls[0][0].endswith("(1/3)") and calls[0][1]["options"] == {"quality": "high", "offset_x_mm": 1.5}
+
+
+def test_print_settings_endpoints_and_test_sheet(client):
+    assert client.get("/api/printers/caps", params={"name": ""}).json()["media"] == []
+    assert client.post("/api/printers/preferences", json={"name": ""}).status_code == 409  # not on Windows here
+    sent = []
+    client.hub.queue.backend().print_image = lambda path, printer, title, scale, **kw: sent.append((path, title))
+    assert client.post("/api/print/test", json={"printer": "", "product": "magnet_2x2_a4"}).json()["ok"]
+    assert wait_for(lambda: sent, 20)
+    with Image.open(sent[0][0]) as im:
+        assert im.size == (2481, 3507)
+    assert client.post("/api/print/test", json={"product": "nope"}).status_code == 400
+    sheet = imaging.calibration_sheet(normalize_product({"size_in": [2, 2], "sheet": {"preset": "A4"}}))
+    assert sheet.getpixel((sheet.width // 2, sheet.height // 2))[0] > 200  # red ruler in the middle
+
+
+def test_upload_config_has_camera_frame(client):
+    c = client.get("/api/upload/config").json()
+    assert c["https_port"] == 8443 and 0.5 < c["frame"]["aspect"] < 1  # 2x3 magnet: taller than wide
+    assert client.get("/qr/camera.png").status_code == 200
+
+
+def test_https_certificate(tmp_path):
+    cert, key = ensure_cert(tmp_path / "tls", ["192.168.1.5"])
+    from cryptography import x509
+
+    c = x509.load_pem_x509_certificate(cert.read_bytes())
+    ips = [str(i) for i in c.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.IPAddress)]
+    assert "192.168.1.5" in ips and "127.0.0.1" in ips
+    assert ensure_cert(tmp_path / "tls") == (cert, key)  # made once, then kept
+
+
+def test_installer_names_and_data_folder(tmp_path, monkeypatch):
+    assets = [{"name": "StallSync-Setup-3.1.0.exe", "browser_download_url": "u1", "size": 1},
+              {"name": "DearMoments-Setup-3.1.0.exe", "browser_download_url": "u2", "size": 1}]
+    assert pick_installer(assets)["name"].startswith("DearMoments")
+    assert pick_installer(assets[:1])["name"].startswith("StallSync")
+    import sys
+
+    from stallsync import config as config_mod
+
+    monkeypatch.delenv("STALLSYNC_HOME", raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(config_mod.Path, "home", staticmethod(lambda: tmp_path))
+    if sys.platform != "win32":
+        assert config_mod.data_dir() == tmp_path / "DearMoments"
+        (tmp_path / "StallSync").mkdir()
+        assert config_mod.data_dir() == tmp_path / "StallSync"  # existing laptops keep their folder

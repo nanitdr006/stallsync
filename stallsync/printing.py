@@ -16,6 +16,13 @@ class PrinterError(RuntimeError):
     pass
 
 
+QUALITY = {"high": -4, "normal": -3, "low": -2, "draft": -1}  # DEVMODE DMRES_*
+
+
+def caps_empty() -> dict:
+    return {"media": [], "bins": [], "can_open_preferences": False}
+
+
 class FolderBackend:
     """Does not print. Sheets are already saved in the event's sheets/ folder."""
 
@@ -30,8 +37,11 @@ class FolderBackend:
     def status(self, printer: str) -> tuple[bool, str]:
         return True, "Save-only mode (no printer)"
 
+    def caps(self, printer: str) -> dict:
+        return caps_empty()
+
     def print_image(self, path: Path, printer: str, title: str, scale: str, paper: dict | None = None,
-                    output: str | None = None) -> None:
+                    output: str | None = None, options: dict | None = None) -> None:
         log.info("folder backend: sheet saved at %s (not printed)", path)
 
 
@@ -63,9 +73,18 @@ class CupsBackend:
         ok = "disabled" not in out
         return ok, out.strip() or p
 
+    def caps(self, printer: str) -> dict:
+        return caps_empty()
+
     def print_image(self, path: Path, printer: str, title: str, scale: str, paper: dict | None = None,
-                    output: str | None = None) -> None:
+                    output: str | None = None, options: dict | None = None) -> None:
+        options = options or {}
         cmd = ["lp", "-t", title]
+        q = {"high": "5", "normal": "4", "low": "3", "draft": "3"}.get(str(options.get("quality") or ""))
+        if q:
+            cmd += ["-o", f"print-quality={q}"]
+        if options.get("color") == "mono":
+            cmd += ["-o", "print-color-mode=monochrome"]
         if printer:
             cmd += ["-d", printer]
         if paper:
@@ -82,8 +101,8 @@ class CupsBackend:
 
 
 class WindowsBackend:
-    """Prints with the Windows printer driver. Set paper size (e.g. 4x6) once in the
-    printer's Printing Preferences; StallSync scales the sheet to that paper."""
+    """Prints with the Windows printer driver, starting from the user's Printing Preferences
+    and applying the sheet's paper size and the options from Print settings."""
 
     name = "windows"
 
@@ -144,33 +163,109 @@ class WindowsBackend:
         return ok, text
 
     @staticmethod
-    def _devmode(name: str, paper: dict | None):
-        """The printer's own settings, with the paper set to our sheet size when we know it."""
+    def _base_devmode(h):
+        """The printer's settings as this Windows user set them in Printing Preferences."""
         import win32print
 
+        for level in (9, 2):  # 9 = this user's preferences, 2 = the printer's defaults
+            try:
+                dm = win32print.GetPrinter(h, level)["pDevMode"]
+            except Exception:  # noqa: BLE001
+                dm = None
+            if dm is not None:
+                return dm
+        return None
+
+    @classmethod
+    def _devmode(cls, name: str, paper: dict | None, options: dict | None = None):
+        """Driver settings with our sheet size and the options from Print settings applied."""
+        import win32print
+
+        options = options or {}
         h = win32print.OpenPrinter(name)
         try:
-            dm = win32print.GetPrinter(h, 2)["pDevMode"]
-            if dm is None or not paper:
-                return dm
+            dm = cls._base_devmode(h)
+            if dm is None:
+                return None
             DM_ORIENTATION, DM_PAPERSIZE, DM_PAPERLENGTH, DM_PAPERWIDTH = 0x1, 0x2, 0x4, 0x8
-            dm.Orientation = 1  # portrait; the sheet image is turned to match the paper
-            if paper.get("code"):
-                dm.PaperSize = int(paper["code"])
-                dm.Fields = (dm.Fields | DM_PAPERSIZE | DM_ORIENTATION) & ~(DM_PAPERLENGTH | DM_PAPERWIDTH)
-            else:  # custom size in tenths of a millimetre; many photo printers accept it
-                dm.PaperSize = 256  # DMPAPER_USER
-                dm.PaperWidth = int(round(paper["w_in"] * 254))
-                dm.PaperLength = int(round(paper["h_in"] * 254))
-                dm.Fields = dm.Fields | DM_PAPERSIZE | DM_PAPERWIDTH | DM_PAPERLENGTH | DM_ORIENTATION
-            # let the driver check and complete the settings
-            win32print.DocumentProperties(0, h, name, dm, dm, 2 | 8)  # DM_OUT_BUFFER | DM_IN_BUFFER
+            DM_DEFAULTSOURCE, DM_PRINTQUALITY, DM_COLOR, DM_MEDIATYPE = 0x200, 0x400, 0x800, 0x2000000
+            changed = False
+            if paper:
+                dm.Orientation = 1  # portrait; the sheet image is turned to match the paper
+                if paper.get("code"):
+                    dm.PaperSize = int(paper["code"])
+                    dm.Fields = (dm.Fields | DM_PAPERSIZE | DM_ORIENTATION) & ~(DM_PAPERLENGTH | DM_PAPERWIDTH)
+                else:  # custom size in tenths of a millimetre; many photo printers accept it
+                    dm.PaperSize = 256  # DMPAPER_USER
+                    dm.PaperWidth = int(round(paper["w_in"] * 254))
+                    dm.PaperLength = int(round(paper["h_in"] * 254))
+                    dm.Fields = dm.Fields | DM_PAPERSIZE | DM_PAPERWIDTH | DM_PAPERLENGTH | DM_ORIENTATION
+                changed = True
+            q = QUALITY.get(str(options.get("quality") or ""))
+            if q:
+                dm.PrintQuality = q
+                dm.Fields |= DM_PRINTQUALITY
+                changed = True
+            if options.get("color") in ("color", "mono"):
+                dm.Color = 2 if options["color"] == "color" else 1
+                dm.Fields |= DM_COLOR
+                changed = True
+            if str(options.get("media") or "").lstrip("-").isdigit():
+                dm.MediaType = int(options["media"])
+                dm.Fields |= DM_MEDIATYPE
+                changed = True
+            if str(options.get("bin") or "").lstrip("-").isdigit():
+                dm.DefaultSource = int(options["bin"])
+                dm.Fields |= DM_DEFAULTSOURCE
+                changed = True
+            if changed:  # let the driver check and complete the settings
+                win32print.DocumentProperties(0, h, name, dm, dm, 2 | 8)  # DM_OUT_BUFFER | DM_IN_BUFFER
             return dm
         finally:
             win32print.ClosePrinter(h)
 
+    def caps(self, printer: str) -> dict:
+        """Paper types and trays this printer's driver offers (for Print settings)."""
+        import win32print
+
+        name = printer or self.default_printer()
+        out = {"media": [], "bins": [], "can_open_preferences": True}
+        if not name:
+            return out
+        try:
+            h = win32print.OpenPrinter(name)
+            try:
+                port = win32print.GetPrinter(h, 2).get("pPortName") or ""
+            finally:
+                win32print.ClosePrinter(h)
+        except Exception as e:  # noqa: BLE001
+            log.warning("caps %s: %s", name, e)
+            return out
+
+        def pairs(codes_cap: int, names_cap: int) -> list[dict]:
+            try:
+                codes = win32print.DeviceCapabilities(name, port, codes_cap)
+                names = win32print.DeviceCapabilities(name, port, names_cap)
+            except Exception as e:  # noqa: BLE001
+                log.info("caps %s (%s): %s", name, codes_cap, e)
+                return []
+            if not isinstance(codes, (list, tuple)) or not isinstance(names, (list, tuple)):
+                return []
+            return [{"code": int(c), "name": str(n).strip("\x00 ")} for c, n in zip(codes, names) if str(n).strip("\x00 ")]
+
+        out["bins"] = pairs(6, 12)  # DC_BINS, DC_BINNAMES
+        out["media"] = pairs(35, 34)  # DC_MEDIATYPES, DC_MEDIATYPENAMES
+        return out
+
+    def open_preferences(self, printer: str) -> None:
+        """Open the driver's own Printing Preferences window on the laptop."""
+        name = printer or self.default_printer()
+        if not name:
+            raise PrinterError("No printer selected")
+        subprocess.Popen(["rundll32.exe", "printui.dll,PrintUIEntry", "/e", "/n", name])
+
     def print_image(self, path: Path, printer: str, title: str, scale: str, paper: dict | None = None,
-                    output: str | None = None) -> None:
+                    output: str | None = None, options: dict | None = None) -> None:
         import win32con
         import win32gui
         import win32ui
@@ -184,7 +279,7 @@ class WindowsBackend:
         hdc = None
         try:
             try:
-                dm = self._devmode(name, paper)
+                dm = self._devmode(name, paper, options)
                 hdc = win32ui.CreateDCFromHandle(win32gui.CreateDC("WINSPOOL", name, dm))
             except Exception as e:  # noqa: BLE001  (driver refused the paper size: use its defaults)
                 log.warning("%s: could not set paper size (%s), using the driver's paper", name, e)
@@ -204,6 +299,15 @@ class WindowsBackend:
                 ratio = max(fw / img.width, fh / img.height)
                 w, h = int(img.width * ratio), int(img.height * ratio)
                 x, y = (fw - w) // 2 - offx, (fh - h) // 2 - offy
+            o = options or {}
+            sx, sy = float(o.get("scale_x_pct") or 100) / 100, float(o.get("scale_y_pct") or 100) / 100
+            if abs(sx - 1) > 1e-4 or abs(sy - 1) > 1e-4:  # calibration: printer prints a bit big/small
+                nw, nh = int(w * sx), int(h * sy)
+                x, y, w, h = x - (nw - w) // 2, y - (nh - h) // 2, nw, nh
+            dx, dy = float(o.get("offset_x_mm") or 0), float(o.get("offset_y_mm") or 0)
+            if dx or dy:  # calibration: printer prints a bit off-centre
+                x += int(dx / 25.4 * hdc.GetDeviceCaps(88))  # LOGPIXELSX
+                y += int(dy / 25.4 * hdc.GetDeviceCaps(90))  # LOGPIXELSY
             if output:
                 hdc.StartDoc(title, output)
             else:

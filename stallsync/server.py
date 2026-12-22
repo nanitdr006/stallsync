@@ -34,16 +34,16 @@ PUBLIC_EXACT = {"/up", "/api/upload", "/api/upload/config", "/login", "/favicon.
 PUBLIC_PREFIX = ("/static/",)
 
 LOGIN_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><link rel="icon" href="/icon.png">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>StallSync - PIN</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Dear Moments - PIN</title>
 <link rel="stylesheet" href="/static/style.css"></head>
-<body style="display:flex;align-items:center;justify-content:center;min-height:100vh">
-<form method="post" action="/login" class="box" style="width:320px;padding:24px">
-<div class="brand" style="font-size:20px;margin-bottom:12px">Stall<span>Sync</span></div>
-<div class="field"><label>Dashboard PIN</label>
-<input type="password" name="pin" inputmode="numeric" autofocus autocomplete="current-password" style="font-size:20px"></div>
+<body class="login-page">
+<form method="post" action="/login" class="login-card">
+<img src="/static/brand/logo.png" alt="Dear Moments" class="login-logo">
+<label class="field"><span>Dashboard PIN</span>
+<input type="password" name="pin" inputmode="numeric" autofocus autocomplete="current-password" class="pin-input"></label>
 <p class="problem">{error}</p>
-<button class="primary" style="width:100%;padding:10px">Open dashboard</button>
-<p class="hint" style="margin-top:14px">Sending photos from a phone? Open <a href="/up" style="color:var(--accent)">/up</a> instead.</p>
+<button class="primary big">Open dashboard</button>
+<p class="muted small">Sending photos from a phone? Open <a href="/up">/up</a> instead.</p>
 </form></body></html>"""
 
 
@@ -57,7 +57,7 @@ def create_app(hub) -> FastAPI:
         bus.attach(asyncio.get_running_loop())
         yield
 
-    app = FastAPI(title="StallSync", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
+    app = FastAPI(title="Dear Moments", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
     web = resource_dir() / "web"
     app.mount("/static", StaticFiles(directory=str(web)), name="static")
 
@@ -145,7 +145,8 @@ def create_app(hub) -> FastAPI:
         for k, v in cfg.get("products").items():
             lay = compute_layout(v)
             out[k] = {"label": v.get("label", k), "size_in": v.get("size_in"), "price": v.get("price", 0),
-                      "slots": lay["count"], "sheet": v["sheet"].get("preset"), "sheet_in": lay["sheet_in"]}
+                      "slots": lay["count"], "sheet": v["sheet"].get("preset"), "sheet_in": lay["sheet_in"],
+                      "piece_in": lay["piece_in"], "cells": lay["cells"]}
         return out
 
     @app.get("/api/state")
@@ -240,7 +241,18 @@ def create_app(hub) -> FastAPI:
         return {"max_side": int(cfg.get("sources.upload.max_side", 2400)),
                 "quality": float(cfg.get("sources.upload.jpeg_quality", 90)) / 100,
                 "event": cfg.get("event.name"),
-                "enabled": bool(cfg.get("sources.upload.enabled", True))}
+                "enabled": bool(cfg.get("sources.upload.enabled", True)),
+                "https_port": int(cfg.get("server.https_port", 8443) or 0),
+                "frame": frame_info()}
+
+    def frame_info() -> dict:
+        """Shape of the photo on the active product, for the camera's guide frame."""
+        p = cfg.product()
+        b = float(p.get("border_in") or 0)
+        w, h = (max(0.1, float(v) - 2 * b) for v in p["size_in"])
+        area = p.get("photo_area") or [0, 0, 1, 1]
+        return {"aspect": (w * area[2]) / (h * area[3]), "label": p.get("label", ""),
+                "match_orientation": bool(p.get("match_orientation", True))}
 
     # ---- photo actions ---------------------------------------------------
     def need_photo(pid: int) -> dict:
@@ -304,6 +316,105 @@ def create_app(hub) -> FastAPI:
         hub.ingestor.reprocess(pid, print_copies=int(body.get("print_copies", 0)))
         return {"ok": True}
 
+    @app.get("/api/photos/{pid}/look.jpg")
+    async def photo_look(pid: int, adj: str = "", size: int = 640):
+        """The finished piece with a colour look applied (small; for the photo editor)."""
+        import json as _json
+
+        p = need_photo(pid)
+        if not p.get("orig_path"):
+            raise HTTPException(409, "photo is still arriving")
+        try:
+            look = imaging.clean_adjust(_json.loads(adj)) if adj else hub.ingestor.look_for(p)
+        except ValueError:
+            raise HTTPException(400, "bad adjust")
+        try:
+            product = cfg.product(p["product"])
+        except KeyError:
+            product = cfg.product()
+        small = dict(product)
+        small["dpi"] = max(40, min(int(product["dpi"]), int(max(120, min(size, 1000)) / max(product["size_in"]))))
+
+        def render() -> bytes:
+            img = imaging.process_photo(Path(p["orig_path"]), small, look, cfg.get("event", {}),
+                                        cfg.path.resolve().parent, manual_crop=p.get("crop"))
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=85)
+            return buf.getvalue()
+
+        return Response(await run_in_threadpool(render), media_type="image/jpeg", headers=NO_CACHE)
+
+    def pick_photos(body: dict) -> list[dict]:
+        scope = body.get("scope")
+        if scope in ("waiting", "unprinted"):
+            keep = {"ready", "error", "queued"} if scope == "unprinted" else {"ready", "error"}
+            return [p for p in hub.db.photos(limit=5000)
+                    if p["status"] in keep or (p["status"] == "processing" and p.get("processed_path") and not p.get("prints"))]
+        ids = [int(i) for i in (body.get("ids") or [])][:500]
+        return [p for p in (hub.db.photo(i) for i in ids) if p]
+
+    @app.post("/api/photos/adjust")
+    async def photos_adjust(body: dict):
+        """Colour look for one photo, the selected photos or all waiting photos.
+        adjust = null goes back to the event's default look. make_default also saves it for new photos."""
+        look = imaging.clean_adjust(body.get("adjust"))
+        if body.get("make_default") and look is not None:
+            await run_in_threadpool(cfg.update, {"adjust": look})
+            bus.publish("settings", settings=settings_payload())
+        copies = int(body.get("print_copies", 0) or 0)
+        photos = pick_photos(body)
+        crop = None
+        if "crop" in body and len(photos) == 1:  # the editor saves colour and crop together
+            crop = body["crop"]
+            if crop is not None:
+                if len(crop) != 4 or any(not (0 <= float(v) <= 1.0001) for v in crop):
+                    raise HTTPException(400, "crop must be [x, y, w, h] between 0 and 1")
+                crop = [float(v) for v in crop]
+            hub.db.update_photo(photos[0]["id"], crop=crop)
+        n = 0
+        for p in photos:
+            hub.db.update_photo(p["id"], adjust=look)
+            if p["status"] == "error":
+                hub.db.update_photo(p["id"], status="ready")
+            hub.ingestor.reprocess(p["id"], print_copies=copies)
+            n += 1
+        return {"ok": True, "count": n}
+
+    @app.post("/api/photos/bulk")
+    async def photos_bulk(body: dict):
+        """One action on many photos: print, reject, restore or product."""
+        action = body.get("action")
+        done = 0
+        for p in pick_photos(body):
+            if action == "print":
+                if p.get("processed_path") and p["status"] not in ("processing", "received", "rejected"):
+                    await run_in_threadpool(hub.queue.add, p["id"], int(body.get("copies", 1) or 1))
+                    done += 1
+            elif action == "reject":
+                hub.queue.remove_photo(p["id"])
+                hub.db.update_photo(p["id"], status="rejected")
+                bus.publish("photo", photo=hub.db.photo(p["id"]))
+                done += 1
+            elif action == "restore" and p["status"] == "rejected":
+                hub.db.update_photo(p["id"], status="printed" if p.get("prints") else "ready")
+                bus.publish("photo", photo=hub.db.photo(p["id"]))
+                done += 1
+            elif action == "product":
+                prod = str(body.get("product", ""))
+                if prod not in (cfg.get("products") or {}):
+                    raise HTTPException(400, "unknown product")
+                if prod != p["product"] and p["status"] not in ("processing", "received"):
+                    was = hub.queue.remove_photo(p["id"])
+                    fields = {"product": prod, "crop": None}
+                    if was or p["status"] == "error":
+                        fields["status"] = "printed" if p.get("prints") else "ready"
+                    hub.db.update_photo(p["id"], **fields)
+                    hub.ingestor.reprocess(p["id"])
+                    done += 1
+            else:
+                raise HTTPException(400, "unknown action")
+        return {"ok": True, "count": done}
+
     @app.post("/api/photos/reprocess_waiting")
     async def reprocess_waiting():
         """Apply new frame / colour / text settings to photos not printed yet."""
@@ -328,6 +439,27 @@ def create_app(hub) -> FastAPI:
         else:
             raise HTTPException(404)
         return q.state()
+
+    @app.get("/api/sheet/preview.jpg")
+    async def pending_sheet(product: str):
+        """The sheet being filled, as it will print (live preview on the Live page)."""
+        if product not in (cfg.get("products") or {}):
+            raise HTTPException(404)
+        data = await run_in_threadpool(hub.queue.preview_sheet, product)
+        return Response(data, media_type="image/jpeg", headers=NO_CACHE)
+
+    @app.post("/api/sheet/remove")
+    async def sheet_remove(body: dict):
+        """Take one piece off the sheet being filled (it goes back to Waiting)."""
+        pid = await run_in_threadpool(hub.queue.remove_slot, str(body.get("product", "")), int(body.get("index", -1)))
+        if pid is None:
+            raise HTTPException(409, "that piece is not on the sheet any more")
+        return hub.queue.state()
+
+    @app.post("/api/sheet/clear")
+    async def sheet_clear(body: dict):
+        await run_in_threadpool(hub.queue.clear_sheet, str(body.get("product", "")))
+        return hub.queue.state()
 
     @app.post("/api/printer/{action}")
     async def printer_action(action: str, body: dict):
@@ -359,6 +491,35 @@ def create_app(hub) -> FastAPI:
                 "default": await run_in_threadpool(b.default_printer),
                 "selected": cfg.get("print.printers")}
 
+    @app.get("/api/printers/caps")
+    async def printer_caps(name: str = ""):
+        """Paper types and trays the printer's driver offers."""
+        b = hub.queue.backend()
+        try:
+            return await run_in_threadpool(b.caps, name)
+        except Exception as e:  # noqa: BLE001
+            log.warning("caps failed: %s", e)
+            return {"media": [], "bins": [], "can_open_preferences": False}
+
+    @app.post("/api/printers/preferences")
+    async def printer_preferences(body: dict):
+        b = hub.queue.backend()
+        if not hasattr(b, "open_preferences"):
+            raise HTTPException(409, "printer preferences open on the Windows laptop")
+        try:
+            await run_in_threadpool(b.open_preferences, str(body.get("name", "")))
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    @app.post("/api/print/test")
+    async def print_test(body: dict):
+        product = body.get("product") or None
+        if product and product not in (cfg.get("products") or {}):
+            raise HTTPException(400, "unknown product")
+        hub.queue.print_test(str(body.get("printer", "")), product)
+        return {"ok": True}
+
     # ---- settings --------------------------------------------------------
     @app.get("/api/settings")
     async def get_settings():
@@ -368,6 +529,7 @@ def create_app(hub) -> FastAPI:
     async def set_settings(changes: dict):
         old_pin = pin()
         old_name = cfg.get("event.name")
+        timer_was = bool(cfg.get("print.batch_timer", True))
         if "event" in changes and "folder" in (changes["event"] or {}):
             raise HTTPException(400, "Use Events to change the event folder")
         try:
@@ -377,6 +539,8 @@ def create_app(hub) -> FastAPI:
         if cfg.get("event.name") != old_name:
             hub.db.set_meta("event_name", str(cfg.get("event.name")))
         hub.queue.sync_printers()
+        if cfg.get("print.batch_timer", True) and not timer_was:
+            hub.queue.restart_timers()
         bus.publish("settings", settings=settings_payload())
         resp = JSONResponse(settings_payload())
         if pin() and pin() != old_pin:
@@ -552,6 +716,13 @@ def create_app(hub) -> FastAPI:
     @app.get("/qr/upload.png")
     async def qr_upload():
         return qr_png(hub.urls()["upload"])
+
+    @app.get("/qr/camera.png")
+    async def qr_camera():
+        url = hub.urls().get("camera")
+        if not url:
+            raise HTTPException(404, "live camera is off (server.https_port is 0)")
+        return qr_png(url)
 
     @app.get("/qr/wifi.png")
     async def qr_wifi():

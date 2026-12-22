@@ -1,4 +1,6 @@
-# StallSync: offline live photo-to-print for magnet stalls
+<p align="center"><img src="web/brand/logo.png" alt="Dear Moments: every moment deserves to be kept" width="420"></p>
+
+# Dear Moments: offline live photo-to-print for magnet stalls
 
 Photos from your **Canon camera** and **Android phones** reach the stall laptop in about 1–3 seconds,
 are cropped, laid out on a plain white sheet (A4, A3, 4×6… any size) automatically, and printed. **No internet or mobile signal is
@@ -7,7 +9,7 @@ needed.** Everything runs on a small Wi-Fi network you bring with you.
 ```
  Canon (USB cable) ──► hot folder ─┐
  Canon (Wi-Fi FTP) ──► FTP server ─┤                          ┌─► Printer
- Android (web page / Syncthing) ───┴─► StallSync on laptop ───┤
+ Android (web page / Syncthing) ───┴─► Dear Moments on laptop ───┤
                                        crop + auto layout     └─► Dashboard (live)
 ```
 
@@ -25,21 +27,23 @@ needed.** Everything runs on a small Wi-Fi network you bring with you.
 
 ## 2. Install (one time, at home with internet)
 
-1. Open **https://github.com/nanitdr006/stallsync/releases/latest** and download **`StallSync-Setup-x.y.z.exe`**.
+1. Open **https://github.com/nanitdr006/stallsync/releases/latest** and download **`DearMoments-Setup-x.y.z.exe`**.
 2. Double-click it. Windows may say "Windows protected your PC": click **More info → Run anyway** (the app is not code-signed).
 3. Click **Next** until it finishes. The installer:
-   - installs the program in `C:\Program Files\StallSync`,
-   - keeps your photos, events and settings in **`C:\StallSync`** (an update never touches this folder),
+   - installs the program in `C:\Program Files\Dear Moments`,
+   - keeps your photos, events and settings in **`C:\DearMoments`** (an update never touches this folder),
    - allows phones and cameras through the Windows firewall (no `allow_firewall.bat` needed),
-   - adds a **StallSync** icon on the desktop and in the Start menu.
-4. Open **StallSync**. Its dashboard opens in its own window, and a camera icon appears next to the clock (right-click it for *Open dashboard*, *Open StallSync folder*, *Quit*).
+   - adds a **Dear Moments** icon on the desktop and in the Start menu.
+4. Open **Dear Moments**. Its dashboard opens in its own window, and a camera icon appears next to the clock (right-click it for *Open dashboard*, *Open Dear Moments folder*, *Quit*).
 
-**Python is no longer needed.** If you used the Python version from Phase 1 or 2 in `C:\StallSync`, just run the installer: it uses the same `C:\StallSync` folder, so your `config.yaml`, events and photos are picked up and upgraded automatically (a backup is saved as `config.yaml.bak`). You can then delete the old `.venv` folder and `.bat` files there.
+**Coming from StallSync?** Dear Moments is the same app with a new name. Press **Update now** in StallSync 3.0, or run the new installer: it updates the app in place and keeps using your **`C:\StallSync`** folder (new laptops use `C:\DearMoments`). Below, read `C:\DearMoments` as `C:\StallSync` on such a laptop.
+
+**Python is no longer needed.** If you used the Python version from Phase 1 or 2 in `C:\StallSync`, just run the installer: it uses the same folder, so your `config.yaml`, events and photos are picked up and upgraded automatically (a backup is saved as `config.yaml.bak`). You can then delete the old `.venv` folder and `.bat` files there.
 
 ### Updating: one click
 
-When the laptop has internet, StallSync checks for a new version by itself. If there is one, a green **NEW** badge appears on **Settings** and a banner says so.
-Go to **Settings → Updates → Update now**. StallSync downloads the new installer, closes, installs it (Windows asks "Allow changes?": click **Yes**) and opens again in about a minute. Nothing else to download or copy.
+When the laptop has internet, Dear Moments checks for a new version by itself. If there is one, a green **NEW** badge appears on **Settings** and a banner says so.
+Go to **Settings → Updates → Update now**. Dear Moments downloads the new installer, closes, installs it (Windows asks "Allow changes?": click **Yes**) and opens again in about a minute. Nothing else to download or copy.
 
 ## 3. Set up the stall network (one time)
 
@@ -47,16 +51,16 @@ Go to **Settings → Updates → Update now**. StallSync downloads the new insta
 2. Connect the laptop to it. A **LAN cable** to the router is the most stable option.
 3. In the router admin page, **reserve a fixed IP for the laptop** (for example `192.168.8.10`). Cameras and phones then always find it.
 4. In Windows, set this Wi-Fi to **Private network**: Settings → Network → STALL-NET → Network profile → Private.
-5. In StallSync **Settings**, enter the Wi-Fi name and password. The dashboard then shows a "scan to join Wi-Fi" QR code.
+5. In Dear Moments **Settings**, enter the Wi-Fi name and password. The dashboard then shows a "scan to join Wi-Fi" QR code.
 
 ## 4. Connect the Canon camera
 
 ### Option A: USB tethering (fastest, most reliable, about 1 second)
 1. Install **Canon EOS Utility** (free from Canon's website for your model).
 2. Connect the camera by USB and start EOS Utility. Choose **Remote Shooting**.
-3. Open **Preferences → Destination Folder** and set it to `C:\StallSync\hotfolder`.
+3. Open **Preferences → Destination Folder** and set it to `C:\DearMoments\hotfolder`.
 4. In **Preferences → Linked Software**, choose **None**, so Digital Photo Professional doesn't open after every shot.
-5. On the camera, set Image quality to **JPEG L or M**. RAW+JPEG also works: StallSync ignores the RAW files.
+5. On the camera, set Image quality to **JPEG L or M**. RAW+JPEG also works: Dear Moments ignores the RAW files.
 
 Every photo you shoot now appears on the dashboard and prints. (digiCamControl also works: set its session folder to the hot folder.)
 
@@ -79,13 +83,28 @@ Use Canon **Camera Connect** on an Android phone with *Auto transfer* on, then f
 1. The phone joins `STALL-NET` (scan the Wi-Fi QR code on the dashboard).
 2. When Android says **"This network has no internet access"**, choose **Stay connected**. If mobile data is on, turn it off, or Android may leave the Wi-Fi.
 3. Scan the **upload QR code** on the dashboard (it opens `http://<laptop-ip>:8080/up`).
-4. Press **Take a photo** or **Choose from gallery**. The phone shrinks the photo and sends it in about 1–2 seconds. If the Wi-Fi drops, it keeps the photo and retries by itself.
+4. Press **Open full camera** (below), **Phone camera (quick)** or **Choose from gallery**. The phone shrinks the photo and sends it in about 1–2 seconds. If the Wi-Fi drops, it keeps the photo and retries by itself.
+
+### The live camera (best for staff phones)
+**Open full camera** opens a full-screen camera inside the page: pinch or tap **1× 2× 3×** to zoom, **flash / torch**, front/back
+switch, **3 s / 10 s timer**, grid, brightness (☀), tap to focus, and a **frame in the shape of the magnet** so you see the crop
+before you shoot. Every shot is sent at once (counter in the corner) and the screen stays on. A Bluetooth selfie remote works as the shutter.
+
+Phones only allow a web page to use the camera over HTTPS, so the camera page runs on `https://<laptop-ip>:8443`, with a
+certificate the laptop makes for itself (no internet needed). **The first time on each phone** the browser says *"Your connection
+is not private"*: tap **Advanced → Proceed** (Chrome) or **Show details → visit this website** (iPhone). That is expected and safe
+on your own stall Wi-Fi. Do this on your staff phones before the event; the **Phones & cameras** page has a separate
+**Live camera** QR code. Customers can keep using **Phone camera (quick)** or the gallery, which need no warning.
+
+Why not the phone's own camera app with all its modes? A web page cannot open it in full mode: the browser only offers the
+simple "quick" camera. To use portrait or night mode, take photos in the camera app, then send them with **Choose from gallery**
+(select many at once), or use option B below.
 
 ### B: Fully automatic (every photo taken goes to the laptop)
 1. Install **Syncthing** for Windows on the laptop (syncthing.net) and **Syncthing-Fork** (F-Droid or Play Store) on each phone.
 2. Pair the phone with the laptop (scan the device ID QR code). This works on the local Wi-Fi without internet.
 3. On the phone, share the **Camera folder (DCIM/Camera)** as **Send only**.
-4. On the laptop, accept it into `C:\StallSync\hotfolder\phone_ravi` (one sub-folder per phone, so the dashboard shows the name).
+4. On the laptop, accept it into `C:\DearMoments\hotfolder\phone_ravi` (one sub-folder per phone, so the dashboard shows the name).
 5. On the phone, turn off battery optimisation for Syncthing.
 
 From then on, every photo the phone takes lands in the hot folder and prints. Only photos taken after the event started are picked up.
@@ -93,11 +112,13 @@ From then on, every photo the phone takes lands in the hot folder and prints. On
 ## 6. Printer
 
 1. Install the printer driver (A4/A3 inkjet or laser for magnet sheets, or a 4×6 photo printer).
-2. In StallSync **Settings → Printing**, tick it (or leave the Windows default ticked).
-3. **Paper size → StallSync sets it** (recommended): each sheet is sent with its own paper size (A4, A3, Letter, 4×6 or your custom size), so you don't have to change the driver. Choose *Printer's own setting* if your driver must decide.
+2. Open **Print settings** and switch the printer on (or leave the Windows default on).
+3. **Paper size → Dear Moments sets it** (recommended): each sheet is sent with its own paper size (A4, A3, Letter, 4×6 or your custom size), so you don't have to change the driver. Choose *Printer's own setting* if your driver must decide.
 4. **Size on paper → Actual size** prints at the exact inches, so a 2×2 magnet is exactly 2×2 in. *Shrink to fit* makes everything slightly smaller to fit the printable area.
 5. **Two or more printers:** tick them all. Each sheet goes to whichever printer is free. If one runs out of paper or ink, the others keep going.
-6. Print a test sheet: set mode to **Approve first**, press **Print** on one photo, then **Print sheet now**. Measure one magnet with a ruler.
+6. Per printer: **Quality** (best/normal/draft), **Colour** or black & white, **Paper type** (glossy, matte… from the driver) and **Paper tray**. **Printer preferences…** opens the driver's own window for everything else.
+7. **Exact size:** press **Print test sheet**. It prints a box where every piece goes and a red 100 mm line. If the line measures 99 mm, set *Size* to 101 %; if the boxes are off-centre, use *Shift left/right* and *Shift up/down* (mm). Saved per printer.
+8. Also on the page: **copies of each sheet**, **mirror image** (sublimation/transfer paper), and the **sheet timer** (below).
 
 ## 7. Using it at the event
 
@@ -105,19 +126,26 @@ The dashboard has a menu on the left:
 
 | Page | What it is for |
 |---|---|
-| **Live photos** | Every photo as it arrives, with totals at the top and a bar showing how full the current sheet is. Per photo: number of pieces (− 1 +), **Print**, product, **Crop**, ✕ reject. |
+| **Live photos** | Every photo as it arrives, totals at the top, and on the right the **Sheet now** panel: a live picture of the sheet being filled, exactly as it will print. Click a piece on it to take it off. Per photo: pieces (− 1 +), **Print**, product, **Edit** (colour and crop), ✕ reject. |
+| **Print settings** | Printers, paper, quality, paper type, tray, test sheet and fine-tuning, timer, copies, mirror. |
 | **Print queue** | One card per printer (ready, printing, paused, problem; pause or resume each), the sheet being filled, and recent sheets with a preview of exactly what was printed. Failed sheets: **Retry** or **Cancel**. |
 | **Products & sheets** | Your magnet and print sizes (see below). |
 | **Sales** | Amount for this event, pieces, sheets, a chart of pieces per hour, and breakdowns per product, phone/camera and printer. **Download CSV** opens in Excel. |
 | **Events** | Start a new event (photos, sheets and sales start from zero) or open an earlier one to reprint. |
 | **Phones & cameras** | QR codes for phones, connected devices, the Canon FTP details and **camera logins** (add one per camera; they work at once), and the USB hot folder. |
-| **Settings** | Event, printing, photo colour, phones, PIN, light/dark theme, sounds, **Updates**. |
+| **Settings** | Event, default photo look, phones, PIN, light/dark theme, sounds, **Updates**. |
 
 Top bar: event name, **Auto print / Approve first**, the product **new photos** are made as, printer status (click a printer to pause or resume it), **Print sheet now** and **Pause**.
 
+### Busy time: fast workflow
+- **Sheet timer on/off** (switch under the sheet preview, or on Print settings): *on* prints a part-full sheet after N seconds; *off* waits until the sheet is full or you press **Print sheet now**, so no paper is wasted at rush hour.
+- **Select many photos:** tick the ✓ on photos (or click photos once one is ticked, Shift-click for a range, **Select waiting** for all), then use the bar at the bottom: pieces, **Add to sheet**, **🎨 Colour**, print as another product, **Reject**.
+- **Colour:** **Edit** on a photo opens filters (Natural, Vivid, Warm, Cool, Indoor, Outdoor, Soft, B&W, Sepia), **Auto fix**, brightness, contrast, colour, warmth and sharpness, with a live preview of the finished magnet (hold *compare* to see the original). Apply it to one photo, the selected photos, or **🎨 Colour for all** photos not printed yet, and tick *Also use this look for new photos* to make it the default. **Save & add to sheet** does both in one click.
+- **Keyboard:** arrows move, **Space** select, **P** add to sheet, **1–9** pieces, **E** edit, **X** reject, **A** select all waiting, **F** print sheet now, **Esc** clear, **?** shows the list.
+
 **Dashboard PIN:** if customers can join your Wi-Fi, set a PIN in Settings. Phones can still open the upload page (`/up`) without it.
 
-**Event folder contents** (`C:\StallSync\events\<event>`): `originals/` (untouched camera files), `processed/` (one magnet each), `sheets/` (what was printed), `stallsync.db`.
+**Event folder contents** (`C:\DearMoments\events\<event>`): `originals/` (untouched camera files), `processed/` (one magnet each), `sheets/` (what was printed), `stallsync.db`.
 
 ## 8. Products & sheets (sizes)
 
@@ -125,7 +153,7 @@ Every product is one magnet or print size, printed as the plain photo on a **whi
 
 - **Piece size:** click a quick size (2×2, 2.5×2.5, 2×3, 2.5×3.5, 3×3, 3.5×3.5, 3×4, 4×6) or type any width and height. Switch units between **inch, mm and cm** at the top.
 - **Paper:** A3, A3+, A4, A5, A6, Letter, Legal, Tabloid, 4×6, 5×7, 6×8, 8×10, 8×12 (each shown with inches and mm), or **Custom size**.
-- **Auto arrange:** StallSync tries the sheet upright and sideways, and the pieces turned, and uses whatever fits the most. The big number on the right shows how many fit, with a live picture of the sheet. For example, on A4 with 0.2 in margins and 0.1 in gaps:
+- **Auto arrange:** Dear Moments tries the sheet upright and sideways, and the pieces turned, and uses whatever fits the most. The big number on the right shows how many fit, with a live picture of the sheet. For example, on A4 with 0.2 in margins and 0.1 in gaps:
 
   | Magnet | Per A4 sheet | Per A3 sheet |
   |---|---|---|
@@ -153,19 +181,20 @@ Other settings: colour style (natural, indoor, outdoor, warm, vivid, black and w
 
 | Problem | Fix |
 |---|---|
-| Phone can't open the page | Is the phone on STALL-NET? Did you choose "Stay connected"? Is mobile data off? Was StallSync installed with the installer (it opens the firewall)? |
+| Phone can't open the page | Is the phone on STALL-NET? Did you choose "Stay connected"? Is mobile data off? Was Dear Moments installed with the installer (it opens the firewall)? |
 | Camera FTP fails | Check the IP and port 2121, passive mode ON, and the login on **Phones & cameras**. |
 | Photo appears twice | It can't: identical files are detected and ignored. |
-| Printer chip is orange "Save-only" | `print.backend` is `folder` in `C:\StallSync\config.yaml`. Set it to `auto`. |
-| Magnets are slightly too small or big | Settings → Printing → Size on paper → **Actual size**, and Paper size → **StallSync sets it**. |
+| Printer chip is orange "Save-only" | `print.backend` is `folder` in `C:\DearMoments\config.yaml`. Set it to `auto`. |
+| Magnets are slightly too small or big | Print settings → Size on paper → **Actual size**, Paper size → **Dear Moments sets it**; then **Print test sheet** and fine-tune *Size* %. |
+| Phone: "Open full camera" shows "connection is not private" | Expected the first time: **Advanced → Proceed**. If the camera stays black, allow the camera for the page in the browser's site settings. |
 | Print is cut at the edges | Increase the sheet **margin** on Products & sheets (most printers can't print the last 0.15–0.2 in). |
-| "StallSync is already running" | It is in the tray next to the clock. Right-click the camera icon → Open dashboard. |
+| "Dear Moments is already running" | It is in the tray next to the clock. Right-click the camera icon → Open dashboard. |
 | Update says "No internet connection" | Connect the laptop to the internet (phone hotspot is fine), then **Check for updates** again. |
 | Old photos printed when starting | Only photos newer than the start of the event are picked up. Start a new event (Events) for each function. |
 | A printer chip stays red but the printer works | Some drivers report "offline" wrongly. Untick **Check the printer is ready before each sheet** in Settings, then click the chip to resume. |
-| Forgot the dashboard PIN | Open `C:\StallSync\config.yaml`, set `dashboard_pin: ""`, and restart StallSync. |
+| Forgot the dashboard PIN | Open `C:\DearMoments\config.yaml`, set `dashboard_pin: ""`, and restart Dear Moments. |
 | Sales amount is 0 | Set the **Price** of each product on Products & sheets. |
-| Something else | Send `C:\StallSync\stallsync.log`. |
+| Something else | Send `C:\DearMoments\stallsync.log`. |
 
 ## For developers
 
@@ -178,9 +207,9 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest httpx
 
 **Releasing a new version:** bump `__version__` in `stallsync/__init__.py` and push to `main`. If that version has no release yet, the build publishes it (pushing a `v*` tag works too).
 
-GitHub Actions (`.github/workflows/build.yml`) runs the tests on Linux and Windows, builds `StallSync.exe` with PyInstaller
+GitHub Actions (`.github/workflows/build.yml`) runs the tests on Linux and Windows, builds `DearMoments.exe` with PyInstaller
 (`packaging/stallsync.spec`), self-tests it, builds the installer with Inno Setup (`packaging/installer.iss`), installs it silently
-as a check, and publishes `StallSync-Setup-<version>.exe` as a GitHub Release. Every installed StallSync then offers it under
+as a check, and publishes `DearMoments-Setup-<version>.exe` as a GitHub Release. Every installed Dear Moments then offers it under
 Settings → Updates. To build locally on Windows: `packaging\build.ps1` (needs Inno Setup 6).
 
 Code layout: `stallsync/layout.py` (sheet presets and auto arrange), `imaging.py` (crop, sheet), `ingest.py` (hot folder and processing),
@@ -189,6 +218,7 @@ Code layout: `stallsync/layout.py` (sheet presets and auto arrange), `imaging.py
 
 ## Version history
 
+- **3.1 (Dear Moments):** new name and logo; live **sheet preview** (click a piece to take it off); **sheet timer on/off**; colour editing per photo or for many photos (filters, auto fix, warmth, live preview); select many photos and act on all; keyboard shortcuts; separate **Print settings** page (quality, colour, paper type, tray, test sheet, size/position calibration, sheet copies, mirror, printer preferences); **live camera** for phones (zoom, flash, timer, magnet frame).
 - **3.0:** Windows installer (no Python needed) and **one-click updates**; plain white sheets; sheet presets A3/A4/Letter/4×6… with inches and mm, and custom sizes; automatic arrangement of any piece size; full product editor with live sheet preview; new dashboard with pages, light/dark theme, sales chart, camera logins; runs in the tray.
 - **2.0 (Phase 2):** several printers with automatic failover, product per photo, Events (start or switch events from the dashboard), dashboard PIN, Sales box and CSV report.
 - **1.0 (Phase 1):** hot folder, camera FTP, phone upload page, crop/frame/text, sheet layout, print queue, live dashboard.

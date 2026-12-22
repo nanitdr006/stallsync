@@ -98,6 +98,10 @@ class Ingestor:
         self.pool.submit(self._process_safe, pid, True, 0)
 
     # ---- processing ------------------------------------------------------
+    def look_for(self, photo: dict) -> dict:
+        """The photo's own colour look, or the event's default."""
+        return photo.get("adjust") or self.cfg.get("adjust", {}) or {}
+
     def reprocess(self, pid: int, print_copies: int = 0) -> None:
         self.pool.submit(self._process_safe, pid, False, print_copies)
 
@@ -122,7 +126,7 @@ class Ingestor:
             self.db.update_photo(pid, status="processing")
             self.bus.publish("photo", photo=self.db.photo(pid))
         img = imaging.process_photo(
-            Path(photo["orig_path"]), product, self.cfg.get("adjust", {}), self.cfg.get("event", {}),
+            Path(photo["orig_path"]), product, self.look_for(photo), self.cfg.get("event", {}),
             self.cfg.path.resolve().parent, manual_crop=photo.get("crop"),
         )
         processed = self.dirs["processed"] / f"{pid:05d}.jpg"
@@ -202,7 +206,7 @@ class HotFolderWatcher:
             pass
 
     def _initial_scan(self) -> None:
-        """Pick up photos that arrived while StallSync was closed (only since the event started)."""
+        """Pick up photos that arrived while the app was closed (only since the event started)."""
         for root in self.folders:
             it = root.rglob("*") if self.recursive else root.glob("*")
             for p in it:

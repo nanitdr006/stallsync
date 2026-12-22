@@ -1,5 +1,5 @@
 @echo off
-title StallSync
+title Dear Moments
 cd /d "%~dp0"
 if not exist .venv\Scripts\python.exe (
   echo Run install.bat first.

@@ -82,6 +82,24 @@ def smoke_test(result_path: str) -> int:
         with urllib.request.urlopen(f"http://127.0.0.1:{web_port}/api/ping", timeout=5) as r:
             checks["ping"] = json.load(r)
 
+        # HTTPS for the phones' live camera, with the certificate the app makes itself
+        import ssl
+
+        from .tls import ensure_cert
+
+        pair = ensure_cert(home / "tls", ["127.0.0.1"])
+        if not pair:
+            raise RuntimeError("HTTPS certificate could not be made (cryptography missing)")
+        https_port = _free_port()
+        https = uvicorn.Server(uvicorn.Config(create_app(hub), host="127.0.0.1", port=https_port, log_level="warning",
+                                              log_config=None, ssl_certfile=str(pair[0]), ssl_keyfile=str(pair[1])))
+        threading.Thread(target=https.run, daemon=True).start()
+        _wait(lambda: https.started, 20)
+        ctx = ssl.create_default_context(cafile=str(pair[0]))
+        with urllib.request.urlopen(f"https://127.0.0.1:{https_port}/up", timeout=5, context=ctx) as r:
+            checks["https_camera_page"] = r.status == 200 and b"openCam" in r.read()
+        https.should_exit = True
+
         # hot folder -> processed -> sheet
         (cfg.resolve("hotfolder") / "IMG_0001.JPG").write_bytes(_jpeg())
         _wait(lambda: hub.db.photos())
@@ -107,8 +125,10 @@ def smoke_test(result_path: str) -> int:
             pdf_printer = next((p for p in printers if "pdf" in p.lower() and "microsoft" in p.lower()), None)
             if pdf_printer:
                 out = home / "sheet.pdf"
-                backend.print_image(Path(job["sheet_path"]), pdf_printer, "StallSync smoke test", "fill",
-                                    paper=hub.queue.paper_for(cfg.product()), output=str(out))
+                checks["caps"] = backend.caps(pdf_printer)
+                backend.print_image(Path(job["sheet_path"]), pdf_printer, "Dear Moments self-test", "fill",
+                                    paper=hub.queue.paper_for(cfg.product()), output=str(out),
+                                    options={"quality": "high", "color": "color", "scale_x_pct": 100.5, "offset_x_mm": 0.5})
                 _wait(lambda: out.exists() and out.stat().st_size > 1000, 60)
                 checks["pdf_bytes"] = out.stat().st_size
             else:

@@ -1,4 +1,4 @@
-# PyInstaller recipe for StallSync.exe (run through packaging/build.ps1).
+# PyInstaller recipe for DearMoments.exe (run through packaging/build.ps1).
 # -*- mode: python -*-
 from pathlib import Path
 
@@ -10,7 +10,7 @@ hidden = (
     collect_submodules("uvicorn")
     + collect_submodules("pyftpdlib")
     + collect_submodules("pystray")
-    + ["win32timezone", "PIL._tkinter_finder"]
+    + ["win32timezone", "PIL._tkinter_finder", "stallsync.tls"]
 )
 datas = [(str(ROOT / "web"), "web"), (str(ROOT / "templates"), "templates"),
          (str(ROOT / "config.example.yaml"), ".")]
@@ -24,7 +24,7 @@ except Exception:
 a = Analysis([str(ROOT / "run_stallsync.py")], pathex=[str(ROOT)], datas=datas,
              hiddenimports=hidden, excludes=["tkinter", "matplotlib", "pytest"], noarchive=False)
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="StallSync",
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="DearMoments",
           console=False, icon=str(ROOT / "build" / "stallsync.ico"),
           version=str(ROOT / "build" / "version_info.txt"))
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="StallSync")
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="DearMoments")

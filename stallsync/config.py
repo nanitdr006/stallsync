@@ -77,6 +77,7 @@ DEFAULTS: dict = {
     },
     "server": {
         "port": 8080,
+        "https_port": 8443,  # live camera for phones (0 = off)
         "open_browser": True,
         "dashboard_pin": "",  # empty = no PIN. Phones can always use the upload page.
     },
@@ -97,12 +98,14 @@ DEFAULTS: dict = {
     },
     "active_product": "magnet_2_5x3_5_a4",
     "products": DEFAULT_PRODUCTS,
-    "adjust": {
-        "preset": "none",  # none | indoor | outdoor | warm | vivid | bw
+    "adjust": {  # colour look for new photos (each photo can also have its own)
+        "preset": "none",  # none | vivid | warm | cool | indoor | outdoor | soft | bw | sepia
+        "auto": False,  # auto-fix dull or dark photos (auto contrast)
         "brightness": 1.0,
         "contrast": 1.0,
         "saturation": 1.0,
         "sharpness": 1.0,
+        "warmth": 0,  # -40 (cooler, blue) .. 40 (warmer, orange)
     },
     "print": {
         "mode": "auto",  # auto = print as soon as ready, approve = operator clicks Print
@@ -112,13 +115,19 @@ DEFAULTS: dict = {
         "paper": "auto",  # auto = tell the printer the sheet size (A4, A3...), driver = use the driver's setting
         "copies": 1,  # pieces per photo in auto mode
         "batch_wait_sec": 15,  # wait this long to fill a sheet, then print what we have
+        "batch_timer": True,  # False = a sheet prints only when it is full or you press Print sheet now
+        "mirror": False,  # print mirror image (sublimation / transfer paper)
+        "sheet_copies": 1,  # print every sheet this many times
+        # per printer: quality (driver|high|normal|draft), color (driver|color|mono), media / bin
+        # (driver codes from Print settings), offset_x_mm, offset_y_mm, scale_x_pct, scale_y_pct
+        "printer_options": {},
         "scale": "fill",  # fill = actual size (recommended), fit = shrink into the printable area
     },
     "processing": {"workers": 3},
 }
 
 CROP_MODES = ("center", "face_center", "fit")
-PRESETS = ("none", "indoor", "outdoor", "warm", "vivid", "bw")
+PRESETS = ("none", "vivid", "warm", "cool", "indoor", "outdoor", "soft", "bw", "sepia")
 
 
 def app_dir() -> Path:
@@ -131,7 +140,8 @@ def app_dir() -> Path:
 def data_dir() -> Path:
     """Folder with config.yaml, events/, templates/ and the hot folder.
 
-    The installed app keeps its data in C:\\StallSync (or STALLSYNC_HOME), apart from
+    The installed app keeps its data in C:\\DearMoments (C:\\StallSync on laptops that
+    had StallSync before; or STALLSYNC_HOME), apart from
     the program files, so updates never touch your photos or settings. Running from
     source, the data lives next to the code."""
     env = os.environ.get("STALLSYNC_HOME")
@@ -139,8 +149,11 @@ def data_dir() -> Path:
         return Path(env)
     if getattr(sys, "frozen", False):
         if sys.platform == "win32":
-            return Path(os.environ.get("SystemDrive", "C:") + "/StallSync")
-        return Path.home() / "StallSync"
+            root = os.environ.get("SystemDrive", "C:")
+        else:
+            root = str(Path.home())
+        old = Path(root + "/StallSync")  # installs from before the Dear Moments name keep their folder
+        return old if old.is_dir() else Path(root + "/DearMoments")
     return app_dir()
 
 
@@ -321,7 +334,7 @@ class Config:
         with self.lock:
             tmp = self.path.with_suffix(".yaml.tmp")
             with open(tmp, "w", encoding="utf-8") as f:
-                f.write("# StallSync settings. The dashboard edits this file too.\n")
+                f.write("# Dear Moments settings. The dashboard edits this file too.\n")
                 f.write("# Every option is explained in config.example.yaml and README.md.\n")
                 yaml.safe_dump(self.data, f, sort_keys=False, allow_unicode=True)
             os.replace(tmp, self.path)

@@ -24,7 +24,7 @@ def start_ftp(cfg, hub, incoming: Path) -> ThreadedFTPServer | None:
 
     class Handler(FTPHandler):
         authorizer = auth
-        banner = "StallSync ready"
+        banner = "Dear Moments ready"
         passive_ports = list(range(int(ftp_cfg["passive_ports"][0]), int(ftp_cfg["passive_ports"][1]) + 1))
         timeout = 120
         # bigger buffers = faster transfers from the camera
