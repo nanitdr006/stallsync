@@ -69,13 +69,30 @@ function beep(freq = 880, ms = 120, times = 1) {
   }
 }
 function toast(message, level = "error") {
+  message = String(message || "Something went wrong");
+  // the same message again: refresh the one on screen instead of stacking copies
+  const same = [...$("#alerts").children].find((x) => x.dataset.msg === message);
+  if (same) { same.classList.remove("bump"); void same.offsetWidth; same.classList.add("bump"); clearTimeout(same._t); same._t = setTimeout(() => same.remove(), level === "error" ? 12000 : 4000); return; }
+  while ($("#alerts").children.length >= 4) $("#alerts").lastElementChild.remove();
   const el = document.createElement("div");
+  el.dataset.msg = message;
   el.className = "toast " + (level === "error" ? "" : "info");
   el.innerHTML = `<b>${level === "error" ? "!" : "✓"}</b><span>${esc(message)}</span>`;
   el.onclick = () => el.remove();
   $("#alerts").prepend(el);
-  setTimeout(() => el.remove(), level === "error" ? 12000 : 4000);
+  el._t = setTimeout(() => el.remove(), level === "error" ? 12000 : 4000);
   if (level === "error") beep(330, 250, 3);
+}
+// a bug in one part of the screen must not freeze the rest: report it once, keep going
+window.addEventListener("error", (e) => { console.error(e.error || e.message); toast("Display problem: " + (e.message || "error") + ". Press Ctrl+R if something looks wrong."); });
+window.addEventListener("unhandledrejection", (e) => { console.error(e.reason); toast(e.reason?.message || String(e.reason)); });
+// after an update the app may still have this window open: load the new version
+const PAGE_BUILD = document.querySelector('meta[name="build"]')?.content || "";
+function checkBuild(st) {
+  if (!PAGE_BUILD || !st?.build || st.build === PAGE_BUILD) return;
+  if (sessionStorage.getItem("dm-reloaded") === st.build) return;  // never loop
+  sessionStorage.setItem("dm-reloaded", st.build);
+  location.reload();
 }
 
 /* ---------- theme & navigation ---------- */
@@ -455,7 +472,7 @@ async function togglePrinter(p) {
   try { renderQueue(await api(`/api/printer/${p.paused ? "resume" : "pause"}`, { json: { name: p.name } })); } catch (err) { toast(err.message); }
 }
 $("#printerChips").addEventListener("click", (e) => { const c = e.target.closest("[data-i]"); if (c) togglePrinter(S.queue.printers[+c.dataset.i]); });
-setInterval(() => renderQueue(), 500);
+setInterval(() => { try { renderQueue(); } catch (e) { console.error(e); } }, 500);
 $("#flushBtn").onclick = () => api("/api/queue/flush", { json: {} }).then(renderQueue).catch((e) => toast(e.message));
 $("#pauseBtn").onclick = () => api(`/api/queue/${S.queue?.paused ? "resume" : "pause"}`, { json: {} }).then(renderQueue).catch((e) => toast(e.message));
 $("#resumeBtn").onclick = () => api("/api/queue/resume", { json: {} }).then(renderQueue).catch((e) => toast(e.message));
@@ -1170,6 +1187,7 @@ $("#updInstall").onclick = async () => {
 /* ======================= live connection ======================= */
 async function refreshState(full = false) {
   const st = await api("/api/state");
+  checkBuild(st);
   S.state = st;
   renderHeader(); renderQueue(st.queue); renderLiveKpis(); renderDevices(st.devices);
   for (const j of st.jobs) S.jobs.set(j.id, j);

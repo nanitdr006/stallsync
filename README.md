@@ -218,6 +218,7 @@ Code layout: `stallsync/layout.py` (sheet presets and auto arrange), `imaging.py
 
 ## Version history
 
+- **3.1.1:** fix: after updating, the app window could keep the old 3.0 screen files and stop working ("Connecting…", repeated errors); clearer logo placement; tidier toolbar on smaller laptop screens.
 - **3.1 (Dear Moments):** new name and logo; live **sheet preview** (click a piece to take it off); **sheet timer on/off**; colour editing per photo or for many photos (filters, auto fix, warmth, live preview); select many photos and act on all; keyboard shortcuts; separate **Print settings** page (quality, colour, paper type, tray, test sheet, size/position calibration, sheet copies, mirror, printer preferences); **live camera** for phones (zoom, flash, timer, magnet frame).
 - **3.0:** Windows installer (no Python needed) and **one-click updates**; plain white sheets; sheet presets A3/A4/Letter/4×6… with inches and mm, and custom sizes; automatic arrangement of any piece size; full product editor with live sheet preview; new dashboard with pages, light/dark theme, sales chart, camera logins; runs in the tray.
 - **2.0 (Phase 2):** several printers with automatic failover, product per photo, Events (start or switch events from the dashboard), dashboard PIN, Sales box and CSV report.

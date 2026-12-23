@@ -78,7 +78,7 @@ input[type=number]::-webkit-inner-spin-button { opacity: .5; }
 .side { width: var(--side); flex: none; background: linear-gradient(180deg, #3b0c2e 0%, #4d1340 55%, #5c1846 100%); color: #fbe9f0; display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; padding: 18px 12px; }
 .brand { position: relative; background: #fff9f4; border-radius: 16px; padding: 12px 12px 8px; margin: 0 2px 20px; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
 .brand img { display: block; width: 100%; height: auto; }
-.brand span { position: absolute; right: 10px; bottom: 6px; font-size: 10.5px; font-weight: 700; color: #a8919f; }
+.brand span { display: block; margin-top: 4px; padding-top: 5px; border-top: 1px solid #f0e4da; text-align: center; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; color: #a8919f; }
 nav { display: flex; flex-direction: column; gap: 3px; }
 nav a { display: flex; align-items: center; gap: 11px; padding: 10px 12px; border-radius: 10px; color: #ecd3df; text-decoration: none; font-weight: 600; cursor: pointer; transition: background .15s, color .15s; }
 nav a:hover { background: rgba(255, 255, 255, .07); color: #fff; }
@@ -419,3 +419,11 @@ kbd { font: 600 12px/1 ui-monospace, monospace; padding: 4px 7px; border-radius:
 button.big { padding: 12px; font-size: 15px; }
 @media (max-width: 1280px) { .live-layout { grid-template-columns: minmax(0, 1fr) 280px; } }
 @media (max-width: 1000px) { .live-layout { grid-template-columns: 1fr; } .sheet-panel { position: static; order: -1; } .ed-pane { grid-template-columns: 1fr; } .printer-setup { grid-template-columns: 1fr; } }
+.toast.bump { animation: bump .3s ease; }
+@keyframes bump { 40% { transform: scale(1.04); } }
+.live-main .toolbar { gap: 8px; }
+.live-main .tabs button { padding: 6px 10px; }
+.live-main .sizer input { width: 72px; }
+@media (max-width: 1440px) { .live-main .sizer { display: none; } }
+.live-main .tools { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: nowrap; }
+@media (max-height: 820px) { .sheet-stage img { max-height: 36vh; } .sheet-stage { min-height: 150px; } .sheet-panel { gap: 8px; padding: 14px; } }

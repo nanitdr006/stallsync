@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import io
 import logging
+import re
 import secrets
 import shutil
 from pathlib import Path
@@ -61,6 +62,24 @@ def create_app(hub) -> FastAPI:
     web = resource_dir() / "web"
     app.mount("/static", StaticFiles(directory=str(web)), name="static")
 
+    def build_id() -> str:
+        """Changes whenever the app or its web files change (version + file times and sizes)."""
+        h = hashlib.sha1(__version__.encode())
+        for f in sorted(web.glob("*.*")):
+            st = f.stat()
+            h.update(f"{f.name}:{st.st_mtime_ns}:{st.st_size}".encode())
+        return h.hexdigest()[:10]
+
+    STATIC_REF = re.compile(r'((?:href|src)=")(/static/[^"?#]+)(")')
+
+    def page(html: str) -> HTMLResponse:
+        """Serve a page whose /static/ links carry the build id, so a new version can never
+        run with the browser's cached copy of the old style.css / dashboard.js."""
+        b = build_id()
+        html = STATIC_REF.sub(lambda m: f"{m.group(1)}{m.group(2)}?v={b}{m.group(3)}", html)
+        html = html.replace("<head>", f'<head><meta name="build" content="{b}">', 1)
+        return HTMLResponse(html, headers=NO_CACHE)
+
     # ---- dashboard PIN ----------------------------------------------------
     secret_file = cfg.path.resolve().parent / ".stallsync_secret"
     if not secret_file.exists():
@@ -84,7 +103,10 @@ def create_app(hub) -> FastAPI:
     async def guard(request: Request, call_next):
         path = request.url.path
         if path in PUBLIC_EXACT or path.startswith(PUBLIC_PREFIX) or authed(request.cookies):
-            return await call_next(request)
+            resp = await call_next(request)
+            if path.startswith("/static/"):  # always ask before reusing a saved copy (cheap: 304)
+                resp.headers["Cache-Control"] = "no-cache"
+            return resp
         if path.startswith(("/api/", "/media/", "/qr/")):
             return JSONResponse({"detail": "Dashboard PIN needed"}, status_code=401)
         return RedirectResponse("/login", status_code=303)
@@ -93,7 +115,7 @@ def create_app(hub) -> FastAPI:
     async def login_page(request: Request):
         if not pin() or authed(request.cookies):
             return RedirectResponse("/", status_code=303)
-        return HTMLResponse(LOGIN_HTML.replace("{error}", ""), headers=NO_CACHE)
+        return page(LOGIN_HTML.replace("{error}", ""))
 
     @app.post("/login")
     async def login(pin_in: str = Form("", alias="pin")):
@@ -103,7 +125,9 @@ def create_app(hub) -> FastAPI:
             set_auth_cookie(resp, p)
             return resp
         await asyncio.sleep(1.0)  # slows down guessing
-        return HTMLResponse(LOGIN_HTML.replace("{error}", "Wrong PIN"), status_code=401, headers=NO_CACHE)
+        resp = page(LOGIN_HTML.replace("{error}", "Wrong PIN"))
+        resp.status_code = 401
+        return resp
 
     @app.post("/logout")
     async def logout():
@@ -125,11 +149,11 @@ def create_app(hub) -> FastAPI:
     # ---- pages ----------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
     async def dashboard():
-        return FileResponse(web / "dashboard.html", headers=NO_CACHE)
+        return page((web / "dashboard.html").read_text(encoding="utf-8"))
 
     @app.get("/up", response_class=HTMLResponse)
     async def upload_page():
-        return FileResponse(web / "upload.html", headers=NO_CACHE)
+        return page((web / "upload.html").read_text(encoding="utf-8"))
 
     # ---- state ----------------------------------------------------------
     def settings_payload() -> dict:
@@ -166,6 +190,7 @@ def create_app(hub) -> FastAPI:
             "stats": db.stats(),
             "report": build_report(db, cfg),
             "urls": hub.urls(),
+            "build": build_id(),
             "ftp": {"enabled": cfg.get("sources.ftp.enabled"), "port": cfg.get("sources.ftp.port"),
                     "users": list((cfg.get("sources.ftp.users") or {}).keys())},
             "hot_folders": [str(cfg.resolve(f)) for f in cfg.get("sources.hot_folders", [])],

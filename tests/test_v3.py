@@ -396,3 +396,18 @@ def test_installer_names_and_data_folder(tmp_path, monkeypatch):
         assert config_mod.data_dir() == tmp_path / "DearMoments"
         (tmp_path / "StallSync").mkdir()
         assert config_mod.data_dir() == tmp_path / "StallSync"  # existing laptops keep their folder
+
+
+def test_pages_never_use_stale_cached_files(client):
+    """After an update the app window must load the new style.css / dashboard.js, not cached 3.0 ones."""
+    import re
+
+    html = client.get("/").text
+    build = client.get("/api/state").json()["build"]
+    assert f'<meta name="build" content="{build}">' in html
+    refs = re.findall(r'(?:href|src)="(/static/[^"]+)"', html)
+    assert refs and all(r.endswith(f"?v={build}") for r in refs)
+    assert "/static/dashboard.js?v=" in html and "/static/style.css?v=" in html
+    assert client.get("/static/dashboard.js").headers["cache-control"] == "no-cache"
+    assert f"?v={build}" in client.get("/up").text
+    assert client.get("/").headers["cache-control"] == "no-store"
