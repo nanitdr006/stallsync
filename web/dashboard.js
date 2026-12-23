@@ -105,7 +105,7 @@ function go(page, anchor) {
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
   $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + page));
   if (location.hash !== "#" + page) history.replaceState(null, "", "#" + page);
-  const r = { products: openProducts, sales: renderSalesPage, events: openEvents, devices: renderDevicesPage, settings: openSettings, queue: renderQueuePage, print: openPrint, live: () => { S.sheetKey = ""; renderSheet(); } }[page];
+  const r = { products: openProducts, sales: renderSalesPage, events: openEvents, devices: renderDevicesPage, settings: openSettings, queue: renderQueuePage, print: openPrint, live: () => { $("#sheetList").dataset.key = ""; renderSheet(); } }[page];
   if (r) Promise.resolve(r()).then(() => {
     if (anchor) { const el = $("#" + anchor); el?.scrollIntoView({ behavior: "smooth", block: "center" }); el?.classList.add("flash"); setTimeout(() => el?.classList.remove("flash"), 1500); }
   }).catch((e) => toast(e.message));
@@ -232,6 +232,7 @@ $("#grid").addEventListener("click", async (e) => {
 async function printPhoto(id, copies) {
   copies = copies || S.copies[id] || 1;
   await api(`/api/photos/${id}/print`, { json: { copies } });
+  followProduct(S.photos.get(id)?.product);
   toast(`Photo #${id} added to the sheet (${copies}×)`, "info");
 }
 
@@ -272,6 +273,7 @@ async function bulk(action, extra = {}) {
   if (!ids.length) return;
   try {
     const r = await api("/api/photos/bulk", { json: { ids, action, ...extra } });
+    if (action === "print") followProduct(S.photos.get(ids[0])?.product);
     const what = { print: "added to the sheet", reject: "rejected", restore: "brought back", product: "changed" }[action];
     toast(`${r.count} photo(s) ${what}`, "info");
     S.sel.clear(); renderSel();
@@ -291,77 +293,108 @@ $("#selWaitingBtn").onclick = selectWaiting;
 $("#lookAllBtn").onclick = () => openEditor({ scope: "unprinted" });
 $("#keysBtn").onclick = () => $("#keysModal").classList.add("open");
 
-/* ---------- sheet being filled (live preview) ---------- */
+/* ---------- waiting sheets: live previews (Live page panel and Print queue page) ---------- */
+const hashStr = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 function sheetProducts() { return S.state?.products || {}; }
+function bucketOf(pid) { return (S.queue?.buckets || []).find((b) => b.product === pid); }
 function currentSheetProduct() {
-  const q = S.queue || {}, prods = sheetProducts();
+  const prods = sheetProducts();
   if (S.sheetProd && prods[S.sheetProd]) return S.sheetProd;
-  const fullest = [...(q.buckets || [])].sort((a, b) => b.pending - a.pending)[0];
+  const fullest = [...(S.queue?.buckets || [])].sort((a, b) => b.pending - a.pending)[0];
   return fullest?.product || S.state?.active_product || Object.keys(prods)[0];
+}
+// show the sheets of the size the operator just added to
+function followProduct(pid) { if (pid && sheetProducts()[pid]) { S.sheetProd = pid; renderSheet(); } }
+const sheetName = (prod) => `${shortSize(prod)} in · ${prod.sheet || "sheet"}`;
+function sheetState(pid) {
+  const prod = sheetProducts()[pid];
+  const ids = bucketOf(pid)?.photo_ids || [];
+  return pid + "|" + ids.map((id) => `${id}.${S.photos.get(id)?._v || 0}`).join(",") + "|" + (S.settings?.config?.print?.mirror ? 1 : 0) + "|" + (prod ? prod.slots + prod.sheet_in : "");
+}
+function sheetCardsHTML(pid, { emptyCard = true } = {}) {
+  const prod = sheetProducts()[pid]; if (!prod) return "";
+  const slots = Math.max(1, prod.slots || 1);
+  const ids = bucketOf(pid)?.photo_ids || [];
+  if (!ids.length && !emptyCard) return "";
+  const [sw, sh] = prod.sheet_in, [pw, ph] = prod.piece_in || [0, 0];
+  const n = Math.max(1, Math.ceil(ids.length / slots));
+  let html = "";
+  for (let s = 0; s < n; s++) {
+    const part = ids.slice(s * slots, (s + 1) * slots);
+    const key = hashStr(sheetState(pid) + "#" + s);
+    const full = part.length >= slots;
+    const hits = part.map((id, i) => {
+      const c = (prod.cells || [])[i]; if (!c) return "";
+      return `<button data-i="${s * slots + i}" title="Photo #${id}: click to take it off this sheet" style="left:${(c[0] / sw) * 100}%;top:${(c[1] / sh) * 100}%;width:${(pw / sw) * 100}%;height:${(ph / sh) * 100}%"></button>`;
+    }).join("");
+    html += `<div class="sheet-card ${full ? "full" : ""}" data-pid="${esc(pid)}" data-sheet="${s}">
+      <div class="sc-head"><b>${n > 1 ? `Sheet ${s + 1} of ${n}` : "Sheet"}</b><span class="muted small">${esc(sheetName(prod))}</span>
+        <span class="sc-count">${part.length} / ${slots}</span>${full ? '<span class="sc-full">Full</span>' : ""}</div>
+      <div class="sc-stage"><div class="sc-img" style="aspect-ratio:${sw} / ${sh};width:min(100%, calc(var(--sc-h) * ${sw / sh}))"><img src="/api/sheet/preview.jpg?product=${encodeURIComponent(pid)}&sheet=${s}&k=${key}" alt="Sheet preview"><div class="sc-hits">${hits}</div></div></div>
+      ${part.length ? "" : `<div class="muted small">Empty: ${slots} pieces of ${sizeText(prod.size_in)} fit. Press <b>Print</b> on a photo to add it.</div>`}
+      <div class="sc-btns"><button class="primary" data-sheet-act="print" ${part.length ? "" : "disabled"}>${full ? "Print" : "Print now"}${n > 1 ? " sheet " + (s + 1) : ""}</button>
+        <button class="soft" data-sheet-act="clear" ${part.length ? "" : "disabled"} title="Take every photo off this sheet">Clear</button></div>
+    </div>`;
+  }
+  return html;
 }
 function renderSheet() {
   const q = S.queue, prods = sheetProducts();
   if (!q || !Object.keys(prods).length) return;
-  const pid = currentSheetProduct(), prod = prods[pid]; if (!prod) return;
-  const bucket = (q.buckets || []).find((b) => b.product === pid) || { pending: 0, photo_ids: [], slots: prod.slots, seconds_left: null };
-  const sel = $("#sheetProduct");
-  const opts = Object.entries(prods).map(([k, v]) => {
-    const n = (q.buckets || []).find((b) => b.product === k)?.pending || 0;
-    return `<option value="${esc(k)}">${esc(v.label)}${n ? ` · ${n} on sheet` : ""}</option>`;
+  const pid = currentSheetProduct(); if (!prods[pid]) return;
+  // one tab per size; sizes with pieces waiting show how many
+  const tabs = Object.entries(prods).map(([k, v]) => {
+    const n = bucketOf(k)?.pending || 0;
+    return `<button data-prod="${esc(k)}" class="${k === pid ? "on" : ""} ${n ? "has" : ""}" title="${esc(v.label)}">${esc(shortSize(v))} <small>${esc(v.sheet || "")}</small>${n ? `<span class="n">${n}</span>` : ""}</button>`;
   }).join("");
-  if (sel.dataset.html !== opts) { sel.innerHTML = opts; sel.dataset.html = opts; }
-  if (document.activeElement !== sel) sel.value = pid;
-  const ids = bucket.photo_ids || [];
-  const key = pid + ":" + ids.map((id) => `${id}.${S.photos.get(id)?._v || 0}`).join(",") + ":" + (S.settings?.config?.print?.mirror ? 1 : 0);
-  if (key !== S.sheetKey) {
-    S.sheetKey = key;
-    const img = new Image();
-    img.onload = () => { if (S.sheetKey === key) { $("#sheetImg").src = img.src; requestAnimationFrame(placeHits); } };
-    img.src = `/api/sheet/preview.jpg?product=${encodeURIComponent(pid)}&k=${encodeURIComponent(key).slice(0, 300)}&t=${Date.now()}`;
-  }
-  S.sheetIds = ids; S.sheetPid = pid;
-  const slots = bucket.slots || prod.slots || 0;
-  $("#sheetBar").style.width = `${slots ? Math.min(100, (100 * bucket.pending) / slots) : 0}%`;
-  $("#sheetCount").textContent = `${bucket.pending} / ${slots}`;
-  const left = slots - bucket.pending;
-  $("#sheetHint").textContent = !bucket.pending ? `Empty ${prod.sheet || ""} sheet: ${slots} pieces of ${sizeText(prod.size_in)}. Press Print on a photo to add it.`
-    : `${left} more piece(s) fill this sheet. Click a piece to take it off.`;
-  const timerOn = q.timer !== false;
+  if ($("#sheetTabs").dataset.html !== tabs) { $("#sheetTabs").innerHTML = tabs; $("#sheetTabs").dataset.html = tabs; }
+  const key = sheetState(pid);
+  if ($("#sheetList").dataset.key !== key) { $("#sheetList").innerHTML = sheetCardsHTML(pid); $("#sheetList").dataset.key = key; }
+  const timerOn = q.timer === true;
   if (document.activeElement !== $("#timerToggle")) $("#timerToggle").checked = timerOn;
+  if (document.activeElement !== $("#fullToggle")) $("#fullToggle").checked = !!q.auto_print_full;
   if (document.activeElement !== $("#timerSec")) $("#timerSec").value = q.batch_wait_sec ?? 15;
+  const b = bucketOf(pid);
   const gone = (Date.now() - S.queueAt) / 1000;
-  const secs = bucket.seconds_left == null ? null : Math.max(0, bucket.seconds_left - gone);
-  $("#countdown").textContent = q.paused ? "paused" : timerOn && secs != null ? `${Math.ceil(secs)}s` : !timerOn && bucket.pending ? "waits for full" : "";
-  $("#sheetPrintBtn").disabled = !bucket.pending;
-  $("#sheetClearBtn").disabled = !bucket.pending;
-  $("#sheetJobs").textContent = q.jobs_waiting ? `${q.jobs_waiting} sheet(s) waiting for the printer` : "";
+  const secs = b?.seconds_left == null ? null : Math.max(0, b.seconds_left - gone);
+  $("#countdown").textContent = q.paused ? "paused" : timerOn && secs != null ? `${Math.ceil(secs)}s` : "";
+  $("#sheetJobs").textContent = q.jobs_waiting ? `${q.jobs_waiting} printing / waiting for printer` : "";
 }
-function placeHits() {
-  const img = $("#sheetImg"), prod = sheetProducts()[S.sheetPid];
-  if (!img.naturalWidth || !prod?.cells) return;
-  const k = img.clientWidth / prod.sheet_in[0];
-  const hits = $("#sheetHits");
-  Object.assign(hits.style, { left: img.offsetLeft + "px", top: img.offsetTop + "px", width: img.clientWidth + "px", height: img.clientHeight + "px" });
-  const [pw, ph] = prod.piece_in;
-  hits.innerHTML = (S.sheetIds || []).map((id, i) => {
-    const c = prod.cells[i]; if (!c) return "";
-    return `<button data-i="${i}" title="Photo #${id}: click to take it off this sheet" style="left:${c[0] * k}px;top:${c[1] * k}px;width:${pw * k}px;height:${ph * k}px"></button>`;
-  }).join("");
+function renderQueueSheets() {
+  const prods = sheetProducts(), q = S.queue; if (!q) return;
+  const withPieces = Object.keys(prods).filter((k) => bucketOf(k)?.pending);
+  const key = withPieces.map(sheetState).join("~");
+  const box = $("#queueSheets");
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.innerHTML = withPieces.length ? withPieces.map((k) => `<div class="sheet-group"><h3>${esc(prods[k].label)} <span class="muted small">· ${bucketOf(k).pending} piece(s)</span>
+      <button class="soft small-btn" data-print-all="${esc(k)}">Print all of this size</button></h3><div class="sheet-row">${sheetCardsHTML(k, { emptyCard: false })}</div></div>`).join("")
+    : '<p class="muted">No photos are waiting on a sheet. Press <b>Print</b> on a photo in Live photos to add it.</p>';
 }
-window.addEventListener("resize", () => requestAnimationFrame(placeHits));
-$("#sheetHits").onclick = async (e) => {
-  const b = e.target.closest("[data-i]"); if (!b) return;
-  try { renderQueue(await api("/api/sheet/remove", { json: { product: S.sheetPid, index: +b.dataset.i } })); toast("Taken off the sheet; the photo is back in Waiting", "info"); }
-  catch (err) { toast(err.message); }
-};
-$("#sheetProduct").onchange = (e) => { S.sheetProd = e.target.value; renderSheet(); };
-$("#sheetPrintBtn").onclick = () => api("/api/queue/flush", { json: { product: S.sheetPid } }).then(renderQueue).catch((e) => toast(e.message));
-$("#sheetClearBtn").onclick = async () => {
-  if (!confirm("Take every photo off this sheet? They go back to Waiting.")) return;
-  try { renderQueue(await api("/api/sheet/clear", { json: { product: S.sheetPid } })); } catch (err) { toast(err.message); }
-};
+async function sheetClick(e) {
+  const tab = e.target.closest("[data-prod]");
+  if (tab) { S.sheetProd = tab.dataset.prod; renderSheet(); return; }
+  const all = e.target.closest("[data-print-all]");
+  if (all) { try { renderQueue(await api("/api/queue/flush", { json: { product: all.dataset.printAll } })); toast("Sent to the printer", "info"); } catch (err) { toast(err.message); } return; }
+  const card = e.target.closest(".sheet-card"); if (!card) return;
+  const product = card.dataset.pid, sheet = +card.dataset.sheet;
+  try {
+    const hit = e.target.closest(".sc-hits [data-i]");
+    if (hit) { renderQueue(await api("/api/sheet/remove", { json: { product, index: +hit.dataset.i } })); toast("Taken off the sheet; the photo is back in Waiting", "info"); return; }
+    const act = e.target.closest("[data-sheet-act]")?.dataset.sheetAct;
+    if (act === "print") { renderQueue(await api("/api/queue/flush", { json: { product, sheet } })); toast("Sheet sent to the printer", "info"); }
+    else if (act === "clear") {
+      if (!confirm("Take every photo off this sheet? They go back to Waiting.")) return;
+      renderQueue(await api("/api/sheet/clear", { json: { product, sheet } }));
+    }
+  } catch (err) { toast(err.message); }
+}
+$("#sheetPanel").addEventListener("click", sheetClick);
+$("#queueSheets").addEventListener("click", sheetClick);
 $("#timerToggle").onchange = (e) => saveSettings({ print: { batch_timer: e.target.checked } },
-  e.target.checked ? "Sheets print by themselves after the timer" : "Timer off: a sheet prints when it is full or when you press Print sheet now");
+  e.target.checked ? "Part-full sheets print by themselves after the timer" : "Timer off: sheets wait for you");
+$("#fullToggle").onchange = (e) => saveSettings({ print: { auto_print_full: e.target.checked } },
+  e.target.checked ? "Full sheets now print by themselves" : "Full sheets now wait until you press Print");
 $("#timerSec").onchange = (e) => { const v = Math.max(3, Math.min(600, parseInt(e.target.value) || 15)); saveSettings({ print: { batch_wait_sec: v } }, `Timer: ${v} s`); };
 
 /* ---------- viewer & modals ---------- */
@@ -394,7 +427,7 @@ document.addEventListener("keydown", (e) => {
     if (S.sel.size) bulk("reject"); else if (target != null) api(`/api/photos/${target}/reject`, { json: {} }).then(() => move(1)).catch((err) => toast(err.message));
   }
   else if (k === "a" || k === "A") selectWaiting();
-  else if (k === "f" || k === "F") $("#sheetPrintBtn").click();
+  else if (k === "f" || k === "F") api("/api/queue/flush", { json: { product: currentSheetProduct() } }).then(renderQueue).catch((err) => toast(err.message));
   else if (k === "?") $("#keysModal").classList.add("open");
   else if (/^[1-9]$/.test(k)) {
     if (S.sel.size) { S.bulkCopies = +k; renderSel(); }
@@ -434,20 +467,10 @@ function renderLiveKpis() {
     kpi("g3", "print", "Pieces printed", num(r.pieces), `${num(r.sheets)} sheet(s) · arrive → printed ${sec(s.avg_to_print_sec)}`) +
     kpi("g4", "coin", "Amount", esc(money(r.amount)), r.products.some((p) => p.price) ? "" : "Set prices in Products");
 }
-function fillHTML(q, gone) {
-  return (q.buckets || []).map((b) => {
-    const left = b.seconds_left == null ? null : Math.max(0, b.seconds_left - gone);
-    const pct = b.slots ? Math.min(100, (100 * b.pending) / b.slots) : 0;
-    return `<div class="fill"><span class="name">${esc(b.label)}</span><span class="bar"><i style="width:${pct}%"></i></span>
-      <span class="nums">${b.pending} / ${b.slots}${q.paused ? "" : left == null ? (q.timer === false ? ' <span class="muted">· waits until full</span>' : "") : ` <span class="muted">· prints in ${Math.ceil(left)}s</span>`}</span></div>`;
-  }).join("");
-}
 function renderQueue(q) {
   if (q) { S.queue = q; S.queueAt = Date.now(); }
   q = S.queue; if (!q) return;
-  const gone = (Date.now() - S.queueAt) / 1000;
-  const html = fillHTML(q, gone);
-  if (S.page === "queue") $("#fillBars2").innerHTML = html;
+  if (S.page === "queue") renderQueueSheets();
   if (S.page === "live") renderSheet();
   $("#flushBtn").disabled = !(q.buckets || []).length;
   $("#pauseBtn").textContent = q.paused ? "Resume" : "Pause";
@@ -490,10 +513,10 @@ function renderQueuePage() {
       <div class="muted small">${num((S.state?.report?.printers || []).find((x) => x.printer === (p.name || p.label) || x.printer === p.label)?.sheets || 0)} sheet(s) printed this event</div>
       <button class="${p.paused ? "primary" : "soft"}" data-pi="${i}">${p.paused ? "Resume this printer" : "Pause this printer"}</button></div>`;
   }).join("");
-  $("#fillBars2").innerHTML = fillHTML(q, (Date.now() - S.queueAt) / 1000);
+  renderQueueSheets();
   const pc = S.settings?.config?.print;
-  $("#batchInfo").textContent = !pc ? "" : pc.batch_timer === false ? "Timer off: a sheet prints when it is full, or when you press Print sheet now."
-    : `A sheet prints when it is full, or ${pc.batch_wait_sec}s after its first photo.`;
+  $("#batchInfo").textContent = !pc ? "" : (pc.auto_print_full ? "Full sheets print by themselves. " : "Full sheets wait for Print. ")
+    + (pc.batch_timer ? `Part-full sheets print after ${pc.batch_wait_sec}s.` : "Part-full sheets wait for Print.");
   renderJobs();
 }
 $("#printerCards").onclick = (e) => { const b = e.target.closest("[data-pi]"); if (b) togglePrinter(S.queue.printers[+b.dataset.pi]); };
@@ -621,6 +644,7 @@ async function saveEditor(print, useDefault = false) {
     if (ED.mode === "photo") { body.ids = [ED.p.id]; if (ED.cropDirty) body.crop = ED.crop; S.copies[ED.p.id] = ED.copies; }
     else if (ED.scope) body.scope = ED.scope; else body.ids = ED.ids;
     const r = await api("/api/photos/adjust", { json: body });
+    if (print) followProduct(S.photos.get((body.ids || [])[0])?.product);
     $("#photoEditor").classList.remove("open");
     toast(`${useDefault ? "Default look" : "New look"} for ${r.count} photo(s)${print ? ", adding to the sheet" : ""}`, "info");
     if (ED.mode === "bulk") { S.sel.clear(); renderSel(); }
@@ -1051,7 +1075,7 @@ async function openPrint() {
   const c = S.settings.config.print;
   const set = (id, v) => { const el = $("#" + id); if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? ""; };
   $$("#pr_mode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === c.mode));
-  set("pr_copies", c.copies); set("pr_timer", c.batch_timer !== false); set("pr_wait", c.batch_wait_sec); set("pr_check", c.check_status);
+  set("pr_copies", c.copies); set("pr_timer", !!c.batch_timer); set("pr_full", !!c.auto_print_full); set("pr_wait", c.batch_wait_sec); set("pr_check", c.check_status);
   set("pr_paper", c.paper || "auto"); set("pr_scale", c.scale); set("pr_sheet_copies", c.sheet_copies || 1); set("pr_mirror", c.mirror);
   $("#pr_error").textContent = "";
   PR.opts = clone(c.printer_options || {});
@@ -1140,7 +1164,7 @@ async function savePrint(quiet = false) {
   const v = (id) => $("#" + id).value, c = (id) => $("#" + id).checked;
   const changes = { print: {
     mode: $("#pr_mode button.on")?.dataset.mode || "auto", copies: Math.max(1, parseInt(v("pr_copies")) || 1),
-    batch_timer: c("pr_timer"), batch_wait_sec: Math.max(3, parseFloat(v("pr_wait")) || 15), check_status: c("pr_check"),
+    batch_timer: c("pr_timer"), auto_print_full: c("pr_full"), batch_wait_sec: Math.max(3, parseFloat(v("pr_wait")) || 15), check_status: c("pr_check"),
     paper: v("pr_paper"), scale: v("pr_scale"), sheet_copies: Math.max(1, Math.min(20, parseInt(v("pr_sheet_copies")) || 1)), mirror: c("pr_mirror"),
     printers: used, printer_options: PR.opts,
   } };

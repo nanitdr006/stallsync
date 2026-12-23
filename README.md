@@ -88,7 +88,8 @@ Use Canon **Camera Connect** on an Android phone with *Auto transfer* on, then f
 ### The live camera (best for staff phones)
 **Open full camera** opens a full-screen camera inside the page: pinch or tap **1× 2× 3×** to zoom, **flash / torch**, front/back
 switch, **3 s / 10 s timer**, grid, brightness (☀), tap to focus, and a **frame in the shape of the magnet** so you see the crop
-before you shoot. Every shot is sent at once (counter in the corner) and the screen stays on. A Bluetooth selfie remote works as the shutter.
+before you shoot. Tap the **size button** (▢ 2×2) to pick the frame: any of your stall sizes (the photo then also prints at
+that size, whatever size the laptop has selected), **No frame**, or a **custom size** in inches, cm or mm. Every shot is sent at once (counter in the corner) and the screen stays on. A Bluetooth selfie remote works as the shutter.
 
 Phones only allow a web page to use the camera over HTTPS, so the camera page runs on `https://<laptop-ip>:8443`, with a
 certificate the laptop makes for itself (no internet needed). **The first time on each phone** the browser says *"Your connection
@@ -135,13 +136,14 @@ The dashboard has a menu on the left:
 | **Phones & cameras** | QR codes for phones, connected devices, the Canon FTP details and **camera logins** (add one per camera; they work at once), and the USB hot folder. |
 | **Settings** | Event, default photo look, phones, PIN, light/dark theme, sounds, **Updates**. |
 
-Top bar: event name, **Auto print / Approve first**, the product **new photos** are made as, printer status (click a printer to pause or resume it), **Print sheet now** and **Pause**.
+Top bar: event name, **Auto print / Approve first**, the product **new photos** are made as, printer status (click a printer to pause or resume it), **Print all sheets** and **Pause**.
 
 ### Busy time: fast workflow
-- **Sheet timer on/off** (switch under the sheet preview, or on Print settings): *on* prints a part-full sheet after N seconds; *off* waits until the sheet is full or you press **Print sheet now**, so no paper is wasted at rush hour.
+- **Sheets wait for you:** a full sheet does **not** print by itself. Photos that do not fit start the next sheet, and every waiting sheet is shown with its own preview, **Print** and **Clear** buttons (on Live photos, with a tab per size, and on Print queue). Click a piece on a preview to take that photo off. To print full sheets automatically, switch on **Print full sheets by themselves** (under the sheets, or on Print settings).
+- **Sheet timer on/off:** *on* also prints a part-full sheet after N seconds; *off* (the default) waits for you, so no paper is wasted at rush hour.
 - **Select many photos:** tick the ✓ on photos (or click photos once one is ticked, Shift-click for a range, **Select waiting** for all), then use the bar at the bottom: pieces, **Add to sheet**, **🎨 Colour**, print as another product, **Reject**.
 - **Colour:** **Edit** on a photo opens filters (Natural, Vivid, Warm, Cool, Indoor, Outdoor, Soft, B&W, Sepia), **Auto fix**, brightness, contrast, colour, warmth and sharpness, with a live preview of the finished magnet (hold *compare* to see the original). Apply it to one photo, the selected photos, or **🎨 Colour for all** photos not printed yet, and tick *Also use this look for new photos* to make it the default. **Save & add to sheet** does both in one click.
-- **Keyboard:** arrows move, **Space** select, **P** add to sheet, **1–9** pieces, **E** edit, **X** reject, **A** select all waiting, **F** print sheet now, **Esc** clear, **?** shows the list.
+- **Keyboard:** arrows move, **Space** select, **P** add to sheet, **1–9** pieces, **E** edit, **X** reject, **A** select all waiting, **F** print the sheets of the size shown, **Esc** clear, **?** shows the list.
 
 **Dashboard PIN:** if customers can join your Wi-Fi, set a PIN in Settings. Phones can still open the upload page (`/up`) without it.
 
@@ -217,6 +219,8 @@ Code layout: `stallsync/layout.py` (sheet presets and auto arrange), `imaging.py
 `server.py` (API and WebSocket), `updater.py`, `main.py` (tray app), `web/` (dashboard and phone page).
 
 ## Version history
+
+- **3.2:** sheet preview for every size (tab per size; follows the size you just added); full sheets wait for **Print** and extra photos go to the next sheet, each with its own preview and Print button; sheet previews with remove/print/clear on the Print queue page; phone camera: choose the frame size (any stall size, which also sets the print size, or a custom size in in/cm/mm) and the keyboard no longer pops up after a shot.
 
 - **3.1.1:** fix: after updating, the app window could keep the old 3.0 screen files and stop working ("Connecting…", repeated errors); clearer logo placement; tidier toolbar on smaller laptop screens.
 - **3.1 (Dear Moments):** new name and logo; live **sheet preview** (click a piece to take it off); **sheet timer on/off**; colour editing per photo or for many photos (filters, auto fix, warmth, live preview); select many photos and act on all; keyboard shortcuts; separate **Print settings** page (quality, colour, paper type, tray, test sheet, size/position calibration, sheet copies, mirror, printer preferences); **live camera** for phones (zoom, flash, timer, magnet frame).

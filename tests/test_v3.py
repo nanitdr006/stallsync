@@ -411,3 +411,46 @@ def test_pages_never_use_stale_cached_files(client):
     assert client.get("/static/dashboard.js").headers["cache-control"] == "no-cache"
     assert f"?v={build}" in client.get("/up").text
     assert client.get("/").headers["cache-control"] == "no-store"
+
+
+def test_full_sheets_wait_and_overflow_to_next_sheet(client):
+    """Default: a full sheet does not print by itself; more photos start sheet 2; each sheet prints on its own."""
+    h = client.hub
+    h.cfg.update({"active_product": "magnet_2x3_4x6", "print": {"mode": "approve", "auto_print_full": False, "batch_timer": False}})
+    slots = imaging.sheet_slots(h.cfg.product())
+    a, b = add_photo(client), add_photo(client, (20, 150, 60))
+    client.post(f"/api/photos/{a}/print", json={"copies": slots})  # exactly one full sheet
+    client.post(f"/api/photos/{b}/print", json={"copies": 1})      # goes to sheet 2
+    import time
+    time.sleep(0.8)
+    assert not h.db.jobs()  # nothing printed by itself
+    bucket = h.queue.state()["buckets"][0]
+    assert bucket["sheets"] == 2 and bucket["full_sheets"] == 1 and bucket["pending"] == slots + 1
+    r = client.get("/api/sheet/preview.jpg", params={"product": "magnet_2x3_4x6", "sheet": 1})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    # print only sheet 1
+    client.post("/api/queue/flush", json={"product": "magnet_2x3_4x6", "sheet": 0})
+    assert wait_for(lambda: h.db.jobs(status="done"), 20)
+    assert h.db.jobs()[0]["photo_ids"] == [a] * slots
+    assert h.queue.state()["buckets"][0]["photo_ids"] == [b]
+    # clear the remaining sheet: its photo goes back to Waiting
+    client.post("/api/sheet/clear", json={"product": "magnet_2x3_4x6", "sheet": 0})
+    assert not h.queue.state()["buckets"] and h.db.photo(b)["status"] == "ready"
+    # switching "print full sheets by themselves" on sends the full ones at once
+    client.post(f"/api/photos/{b}/print", json={"copies": slots})
+    client.post("/api/settings", json={"print": {"auto_print_full": True}})
+    assert wait_for(lambda: len(h.db.jobs(status="done")) == 2, 20)
+
+
+def test_phone_camera_chooses_print_size(client):
+    cfgj = client.get("/api/upload/config").json()
+    ids = {f["id"] for f in cfgj["frames"]}
+    assert "magnet_2x2_a4" in ids and cfgj["active_product"] in ids
+    assert all(f["size_in"] and f["aspect"] > 0 for f in cfgj["frames"])
+    r = client.post("/api/upload", files=[("files", ("cam.jpg", jpeg_bytes(1200, 900), "image/jpeg"))],
+                    data={"device": "Ravi", "product": "magnet_2x2_a4"})
+    pid = r.json()["results"][0]["id"]
+    assert client.hub.db.photo(pid)["product"] == "magnet_2x2_a4"
+    r = client.post("/api/upload", files=[("files", ("cam2.jpg", jpeg_bytes(1200, 901), "image/jpeg"))],
+                    data={"device": "Ravi", "product": "no-such-size"})
+    assert client.hub.db.photo(r.json()["results"][0]["id"])["product"] == client.hub.cfg.get("active_product")

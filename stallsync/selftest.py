@@ -62,7 +62,7 @@ def smoke_test(result_path: str) -> int:
         p1 = _free_port()
         cfg.update({
             "server": {"port": web_port},
-            "print": {"backend": "folder", "batch_wait_sec": 0.5},
+            "print": {"backend": "folder", "batch_wait_sec": 0.5, "batch_timer": True, "auto_print_full": True},
             "sources": {"ftp": {"port": ftp_port, "passive_ports": [p1, p1 + 20]}},
             "update": {"auto_check": False},
         })

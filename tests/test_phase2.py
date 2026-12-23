@@ -17,7 +17,8 @@ def make_hub(tmp_path, **print_cfg):
     cfg_data["event"]["folder"] = "events/test"
     cfg_data["sources"]["hot_folders"] = ["hot"]
     cfg_data["sources"]["ftp"]["enabled"] = False
-    cfg_data["print"].update({"backend": "folder", "batch_wait_sec": 0.5, **print_cfg})
+    cfg_data["print"].update({"backend": "folder", "batch_wait_sec": 0.5, "batch_timer": True,
+                              "auto_print_full": True, **print_cfg})
     cfg_data["active_product"] = "magnet_2x3_4x6"
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg_data))
     h = Hub(Config(tmp_path / "config.yaml"))

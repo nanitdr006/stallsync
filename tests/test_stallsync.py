@@ -58,6 +58,7 @@ def hub(tmp_path):
     cfg_data["print"]["backend"] = "folder"
     cfg_data["active_product"] = "magnet_2x3_4x6"
     cfg_data["print"]["batch_wait_sec"] = 1
+    cfg_data["print"].update({"batch_timer": True, "auto_print_full": True})  # the 1.0 behaviour these tests check
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg_data))
     shutil.copytree(ROOT / "templates", tmp_path / "templates", dirs_exist_ok=True)
     cfg = Config(tmp_path / "config.yaml")

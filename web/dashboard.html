@@ -43,7 +43,7 @@
     <label class="prod-pick" title="New photos are made as this product"><span>New photos as</span><select id="productSel"></select></label>
     <div class="grow"></div>
     <div class="chips" id="printerChips"></div>
-    <button id="flushBtn" class="soft" title="Print the sheet now, even if it is not full">Print sheet now</button>
+    <button id="flushBtn" class="soft" title="Print every waiting sheet now, full or not">Print all sheets</button>
     <button id="pauseBtn" class="soft">Pause</button>
   </header>
 
@@ -96,25 +96,22 @@
       </div>
       <aside class="sheet-panel" id="sheetPanel">
         <div class="sheet-head">
-          <h2>Sheet now</h2>
-          <select id="sheetProduct" title="Which sheet to show"></select>
+          <h2>Sheets</h2>
+          <span class="muted small" id="sheetJobs"></span>
         </div>
-        <div class="sheet-stage" id="sheetStage" title="Click a photo on the sheet to take it off">
-          <img id="sheetImg" alt="Sheet preview">
-          <div class="sheet-hits" id="sheetHits"></div>
+        <div class="sheet-tabs" id="sheetTabs" title="Each size has its own sheets"></div>
+        <div class="sheet-list" id="sheetList"></div>
+        <div class="sheet-foot">
+          <label class="switch-row" title="On: a full sheet goes to the printer by itself. Off: it waits for you to press Print">
+            <span class="switch"><input type="checkbox" id="fullToggle"><i></i></span>
+            <span>Print full sheets by themselves</span>
+          </label>
+          <label class="switch-row" title="On: a part-full sheet prints by itself after the wait">
+            <span class="switch"><input type="checkbox" id="timerToggle"><i></i></span>
+            <span>Auto-print after <input type="number" id="timerSec" min="3" max="600" step="1"> s</span>
+            <b class="countdown" id="countdown"></b>
+          </label>
         </div>
-        <div class="sheet-fill"><span class="bar"><i id="sheetBar"></i></span><b id="sheetCount">0 / 0</b></div>
-        <div class="muted small" id="sheetHint"></div>
-        <label class="switch-row" title="Off: the sheet waits until it is full or you press Print sheet now">
-          <span class="switch"><input type="checkbox" id="timerToggle"><i></i></span>
-          <span>Auto-print after <input type="number" id="timerSec" min="3" max="600" step="1"> s</span>
-          <b class="countdown" id="countdown"></b>
-        </label>
-        <div class="sheet-btns">
-          <button class="primary" id="sheetPrintBtn">Print sheet now</button>
-          <button class="soft" id="sheetClearBtn" title="Take every photo off this sheet">Clear</button>
-        </div>
-        <div class="muted small" id="sheetJobs"></div>
       </aside>
     </div>
   </section>
@@ -125,7 +122,7 @@
     <div class="printer-cards" id="printerCards"></div>
     <div class="panel">
       <div class="panel-head"><h2>Sheets filling now</h2><span class="muted small" id="batchInfo"></span></div>
-      <div class="fillbars big" id="fillBars2"></div>
+      <div class="sheet-grid" id="queueSheets"></div>
     </div>
     <div class="panel">
       <div class="panel-head"><h2>Recent sheets</h2></div>
@@ -142,8 +139,9 @@
         <h2><i class="ic c1"></i>When to print</h2>
         <div class="seg wide" id="pr_mode"><button data-mode="auto">Auto print every photo</button><button data-mode="approve">I approve each photo</button></div>
         <label class="field" style="margin-top:14px"><span>Pieces of each photo (auto print)</span><input id="pr_copies" type="number" min="1" max="20"></label>
+        <label class="switch-row big"><span class="switch"><input type="checkbox" id="pr_full"><i></i></span><span>Print full sheets by themselves</span></label>
+        <p class="muted small">Off: a full sheet waits until you press <b>Print</b>, and more photos start the next sheet. You see every sheet on Live photos and Print queue.</p>
         <label class="switch-row big"><span class="switch"><input type="checkbox" id="pr_timer"><i></i></span><span>Print a sheet that is not full after <input type="number" id="pr_wait" min="3" max="600"> seconds</span></label>
-        <p class="muted small">Switch it off at busy times: sheets then print only when full, or when you press <b>Print sheet now</b>.</p>
         <div class="checks"><label><input type="checkbox" id="pr_check"> Check the printer is ready before each sheet</label></div>
       </div>
       <div class="panel">

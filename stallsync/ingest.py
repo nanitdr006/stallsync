@@ -50,10 +50,10 @@ class Ingestor:
         return Path(name).suffix.lower() in exts and not is_temp_name(Path(name).name)
 
     # ---- receive ---------------------------------------------------------
-    def submit_bytes(self, data: bytes, source: str, name: str) -> tuple[int | None, bool]:
-        """Returns (photo_id, is_new)."""
+    def submit_bytes(self, data: bytes, source: str, name: str, product: str | None = None) -> tuple[int | None, bool]:
+        """Returns (photo_id, is_new). product: print size chosen on the phone (else the active one)."""
         sha1 = hashlib.sha1(data).hexdigest()
-        pid = self.db.add_photo(sha1, source, name, self.cfg.get("active_product"))
+        pid = self.db.add_photo(sha1, source, name, product or self.cfg.get("active_product"))
         if pid is None:
             dup = self.db.one("SELECT id FROM photos WHERE sha1=?", (sha1,))
             return (dup["id"] if dup else None), False

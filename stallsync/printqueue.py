@@ -136,8 +136,10 @@ class PrintQueue:
             bucket = self.pending.setdefault(pid, [])
             bucket.extend([photo_id] * copies)
             self.db.update_photo(photo_id, status="queued", product=pid)
-            slots = imaging.sheet_slots(product)
-            while len(bucket) >= slots:
+            slots = max(1, imaging.sheet_slots(product))
+            # full sheets print by themselves only when that is switched on; otherwise they
+            # wait for "Print" and further photos start the next sheet
+            while self.cfg.get("print.auto_print_full", False) and len(bucket) >= slots:
                 self._make_job(pid, bucket[:slots])
                 del bucket[:slots]
             if bucket:
@@ -148,14 +150,52 @@ class PrintQueue:
         self.bus.publish("photo", photo=self.db.photo(photo_id))
         self.publish_state()
 
-    def flush(self, product_id: str | None = None) -> None:
-        """Print half-filled sheet(s) now."""
+    def _slots(self, product_id: str) -> int:
+        try:
+            return max(1, imaging.sheet_slots(self.cfg.product(product_id)))
+        except KeyError:
+            return 1
+
+    def flush(self, product_id: str | None = None, sheet: int | None = None) -> int:
+        """Print now: every waiting sheet, the sheets of one product, or one sheet of it.
+        Returns the number of sheets sent."""
+        n = 0
         with self.cond:
             for pid in list(self.pending):
-                if product_id is None or pid == product_id:
-                    self._flush_locked(pid)
+                if product_id is not None and pid != product_id:
+                    continue
+                bucket = self.pending.get(pid) or []
+                slots = self._slots(pid)
+                if sheet is None:
+                    while bucket:
+                        self._make_job(pid, bucket[:slots])
+                        del bucket[:slots]
+                        n += 1
+                elif 0 <= sheet * slots < len(bucket):
+                    self._make_job(pid, bucket[sheet * slots:(sheet + 1) * slots])
+                    del bucket[sheet * slots:(sheet + 1) * slots]
+                    n += 1
+                if not bucket:
+                    self.first_added.pop(pid, None)
             self.cond.notify_all()
         self.publish_state()
+        return n
+
+    def print_full_sheets(self) -> int:
+        """Send every full sheet (when "print full sheets by themselves" is switched on)."""
+        n = 0
+        with self.cond:
+            for pid, bucket in self.pending.items():
+                slots = self._slots(pid)
+                while len(bucket) >= slots:
+                    self._make_job(pid, bucket[:slots])
+                    del bucket[:slots]
+                    n += 1
+                if not bucket:
+                    self.first_added.pop(pid, None)
+            self.cond.notify_all()
+        self.publish_state()
+        return n
 
     def remove_photo(self, photo_id: int) -> bool:
         """Take a photo out of the sheets still being filled. True if it was there."""
@@ -196,23 +236,33 @@ class PrintQueue:
             self.cond.notify_all()
         self.publish_state()
 
-    def clear_sheet(self, product_id: str) -> int:
-        """Empty the sheet being filled; its photos go back to Waiting."""
+    def clear_sheet(self, product_id: str, sheet: int | None = None) -> int:
+        """Empty one waiting sheet (or all of this product); its photos go back to Waiting."""
+        if sheet is None:
+            n = 0
+            while self.remove_slot(product_id, 0) is not None:
+                n += 1
+            return n
+        slots = self._slots(product_id)
+        with self.cond:
+            count = max(0, min(slots, len(self.pending.get(product_id) or []) - sheet * slots))
         n = 0
-        while self.remove_slot(product_id, 0) is not None:
-            n += 1
+        for _ in range(count):
+            if self.remove_slot(product_id, sheet * slots) is not None:
+                n += 1
         return n
 
     def _in_jobs(self, photo_id: int) -> bool:
         return any(photo_id in (self.db.job(j) or {}).get("photo_ids", []) for j in list(self.jobs))
 
-    def preview_sheet(self, product_id: str, max_px: int = 1000) -> bytes:
-        """JPEG of the sheet being filled, exactly as it will print (small)."""
+    def preview_sheet(self, product_id: str, sheet: int = 0, max_px: int = 1000) -> bytes:
+        """JPEG of one waiting sheet, exactly as it will print (small)."""
         import io
 
         product = self.cfg.product(product_id)
+        slots = self._slots(product_id)
         with self.cond:
-            ids = list(self.pending.get(product_id) or [])
+            ids = list(self.pending.get(product_id) or [])[sheet * slots:(sheet + 1) * slots]
         small = dict(product)
         lay_w, lay_h = (float(v) for v in imaging.compute_layout(product)["sheet_in"])
         small["dpi"] = max(30, min(int(product["dpi"]), int(max_px / max(lay_w, lay_h))))
@@ -317,7 +367,10 @@ class PrintQueue:
                 if not bucket or pid not in products:
                     continue
                 started = self.first_added.get(pid)
+                slots = max(1, imaging.sheet_slots(products[pid]))
                 buckets.append({
+                    "sheets": -(-len(bucket) // slots),  # waiting sheets of this product
+                    "full_sheets": len(bucket) // slots,
                     "product": pid,
                     "label": products[pid].get("label", pid),
                     "size_in": products[pid].get("size_in"),
@@ -337,6 +390,7 @@ class PrintQueue:
                 "seconds_left": act["seconds_left"] if act else None,
                 "jobs_waiting": len(self.jobs),
                 "timer": timer,
+                "auto_print_full": bool(self.cfg.get("print.auto_print_full", False)),
                 "batch_wait_sec": wait,
                 "paused": self.paused,
                 "pause_reason": self.pause_reason,

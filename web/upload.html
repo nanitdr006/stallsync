@@ -73,6 +73,20 @@
   .count { position: absolute; inset: 0; display: grid; place-items: center; font: 700 120px "Fredoka", system-ui; text-shadow: 0 4px 20px rgba(0,0,0,.6); pointer-events: none; }
   .msg { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); background: rgba(0,0,0,.7); padding: 14px 18px; border-radius: 14px; max-width: 86%; text-align: center; font-size: 15px; }
   .msg[hidden], .count[hidden] { display: none; }
+  .frame b { pointer-events: auto; cursor: pointer; }
+  .fmenu { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; background: #1d0b18; border-radius: 20px 20px 0 0; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); max-height: 75%; overflow-y: auto; box-shadow: 0 -10px 30px rgba(0,0,0,.5); }
+  .fmenu h3 { margin: 0 0 10px; font: 600 18px "Fredoka", system-ui; display: flex; justify-content: space-between; align-items: center; }
+  .fmenu .opts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .fmenu .opt { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 14px; border: 2px solid rgba(255,255,255,.12); background: rgba(255,255,255,.06); color: #fff; text-align: left; font: 600 13.5px system-ui; }
+  .fmenu .opt i { flex: none; border: 2px solid #fff; border-radius: 3px; }
+  .fmenu .opt small { display: block; font-weight: 500; opacity: .7; font-size: 11.5px; }
+  .fmenu .opt.on { border-color: #f9c31b; background: rgba(249,195,27,.14); }
+  .fmenu .custom { margin-top: 12px; padding: 12px; border-radius: 14px; background: rgba(255,255,255,.06); }
+  .fmenu .custom .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .fmenu .custom input, .fmenu .custom select { width: 70px; padding: 9px; border-radius: 10px; border: 0; font-size: 16px; background: #fff; color: #3b0c2e; }
+  .fmenu .custom select { width: auto; }
+  .fmenu .apply { flex: 1; padding: 10px; border-radius: 10px; border: 0; background: #f25a4c; color: #fff; font: 700 14px system-ui; }
+  .fmenu .note { font-size: 12px; opacity: .7; margin-top: 10px; }
   .toastc { position: absolute; left: 50%; top: calc(70px + env(safe-area-inset-top)); transform: translateX(-50%); background: rgba(20,160,141,.92); padding: 6px 14px; border-radius: 20px; font: 600 13px system-ui; opacity: 0; transition: opacity .25s; pointer-events: none; }
   .toastc.on { opacity: 1; }
   .foot { margin-top: 22px; text-align: center; color: var(--muted); font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
@@ -105,13 +119,25 @@
     <div class="count" id="countdown" hidden></div>
     <div class="msg" id="camMsg" hidden></div>
     <div class="toastc" id="camToast"></div>
+    <div class="fmenu" id="fmenu" hidden>
+      <h3>Frame size <button class="cbtn" id="fClose">✕</button></h3>
+      <div class="opts" id="fOpts"></div>
+      <div class="custom">
+        <b>Custom size</b>
+        <div class="row"><input id="fW" type="number" inputmode="decimal" step="0.1" min="0.5" placeholder="W"><span>×</span>
+          <input id="fH" type="number" inputmode="decimal" step="0.1" min="0.5" placeholder="H">
+          <select id="fU"><option value="in">in</option><option value="cm">cm</option><option value="mm">mm</option></select>
+          <button class="apply" id="fApply">Use</button></div>
+      </div>
+      <div class="note">Choosing a stall size also tells the stall to print the photo at that size. A custom size is a guide only.</div>
+    </div>
     <div class="ctop">
       <button class="cbtn" id="cClose" aria-label="Close">✕</button>
       <div style="display:flex;gap:6px">
         <button class="cbtn" id="cFlash" hidden>⚡ Off</button>
         <button class="cbtn" id="cTimer">⏱ Off</button>
         <button class="cbtn" id="cGrid">#</button>
-        <button class="cbtn on" id="cFrame">▢ Frame</button>
+        <button class="cbtn on" id="cFrame">▢ Size</button>
         <button class="cbtn" id="cExpBtn" hidden>☀</button>
       </div>
     </div>
@@ -199,14 +225,15 @@ function setTile(it, text, cls, pct) {
   $("#summary").textContent = `${done}/${items.length} sent`;
 }
 
-async function onFiles(files) {
-  if (!$("#device").value.trim()) { $("#device").focus(); }
+async function onFiles(files, product = "") {
+  // ask for the name only on the main page: focusing it in the camera would pop up the keyboard
+  if (!$("#device").value.trim() && !$("#camView").classList.contains("on")) { $("#device").focus(); }
   for (const f of files) {
     const blob = await shrink(f);
     const name = (f.name || "photo.jpg").replace(/\.(heic|heif|png|webp)$/i, blob.type === "image/jpeg" ? ".jpg" : "$&");
-    const it = { key: Date.now() + "-" + Math.random().toString(36).slice(2), blob, name, state: "queued", tries: 0 };
+    const it = { key: Date.now() + "-" + Math.random().toString(36).slice(2), blob, name, product, state: "queued", tries: 0 };
     items.push(it); addTile(it);
-    await store("put", { key: it.key, blob, name });
+    await store("put", { key: it.key, blob, name, product });
   }
   pump();
 }
@@ -222,11 +249,13 @@ function setupCameraButtons() {
   }
 }
 const CAM = { stream: null, track: null, facing: localStorage.getItem("cam-facing") || "environment", torch: false, flash: "off",
-  timer: +(localStorage.getItem("cam-timer") || 0), grid: localStorage.getItem("cam-grid") === "1", frame: localStorage.getItem("cam-frame") !== "0",
+  timer: +(localStorage.getItem("cam-timer") || 0), grid: localStorage.getItem("cam-grid") === "1",
+  frameSel: localStorage.getItem("cam-frame-sel") || "", frameCustom: JSON.parse(localStorage.getItem("cam-frame-custom") || "null"),
   caps: {}, ic: null, busy: false, sent: 0, wake: null, zoom: 1, pinch: null };
 function camToast(t) { const el = $("#camToast"); el.textContent = t; el.classList.add("on"); clearTimeout(camToast.t); camToast.t = setTimeout(() => el.classList.remove("on"), 1400); }
 function camMsg(t) { $("#camMsg").textContent = t || ""; $("#camMsg").hidden = !t; }
 async function openCamera() {
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();  // no keyboard over the camera
   $("#camView").classList.add("on");
   document.documentElement.style.overflow = "hidden";
   try { if (navigator.wakeLock) CAM.wake = await navigator.wakeLock.request("screen"); } catch (e) {}
@@ -275,7 +304,9 @@ function renderCamUI() {
   $("#cFlash").classList.toggle("on", CAM.flash !== "off");
   $("#cTimer").textContent = CAM.timer ? `⏱ ${CAM.timer}s` : "⏱ Off"; $("#cTimer").classList.toggle("on", !!CAM.timer);
   $("#cGrid").classList.toggle("on", CAM.grid); $("#grid3").classList.toggle("on", CAM.grid);
-  $("#cFrame").classList.toggle("on", CAM.frame); $("#frame").hidden = !CAM.frame;
+  const fr = currentFrame();
+  $("#cFrame").classList.toggle("on", !!fr); $("#frame").hidden = !fr;
+  $("#cFrame").textContent = fr ? "▢ " + fr.short : "▢ Off";
   $("#cExpBtn").hidden = !c.exposureCompensation;
   if (c.exposureCompensation) { const e = $("#exp"); e.min = c.exposureCompensation.min; e.max = c.exposureCompensation.max; e.step = c.exposureCompensation.step || 0.1; }
   if (c.zoom) {
@@ -288,8 +319,49 @@ function renderCamUI() {
   $("#cSent").textContent = CAM.sent;
   placeFrame();
 }
+/* frame = one of the stall's sizes (then the photo also prints at that size), a custom size, or none */
+const fmt = (v) => +(+v).toFixed(2);
+function stallFrames() { return CFG.frames && CFG.frames.length ? CFG.frames : CFG.frame ? [CFG.frame] : []; }
+function currentFrame() {
+  if (CAM.frameSel === "none") return null;
+  if (CAM.frameSel === "custom" && CAM.frameCustom) {
+    const c = CAM.frameCustom;
+    return { aspect: c.w / c.h, label: `Custom ${fmt(c.w)}×${fmt(c.h)} ${c.unit}`, short: `${fmt(c.w)}×${fmt(c.h)}`, match_orientation: true, product: "" };
+  }
+  const list = stallFrames();
+  const f = list.find((x) => x.id === CAM.frameSel) || list.find((x) => x.id === CFG.active_product) || list[0];
+  if (!f) return null;
+  const sz = f.size_in ? `${fmt(f.size_in[0])}×${fmt(f.size_in[1])}` : "Frame";
+  return { ...f, short: sz, product: f.id || "" };
+}
+function frameProduct() { const f = currentFrame(); return (f && f.product) || ""; }
+function openFrameMenu() {
+  const cur = currentFrame();
+  const icon = (a) => { const w = a >= 1 ? 26 : Math.round(26 * a), h = a >= 1 ? Math.round(26 / a) : 26; return `<i style="width:${w}px;height:${h}px"></i>`; };
+  $("#fOpts").innerHTML = stallFrames().map((f) => `<button class="opt ${cur && cur.product === f.id && CAM.frameSel !== "custom" ? "on" : ""}" data-f="${f.id}">${icon(f.aspect)}<span>${f.size_in ? fmt(f.size_in[0]) + " × " + fmt(f.size_in[1]) + " in" : ""}<small>${(f.label || "").replace(/</g, "&lt;")}</small></span></button>`).join("")
+    + `<button class="opt ${!cur ? "on" : ""}" data-f="none"><i style="width:26px;height:26px;border-style:dashed"></i><span>No frame<small>Full camera view</small></span></button>`;
+  if (CAM.frameCustom) { $("#fW").value = CAM.frameCustom.w; $("#fH").value = CAM.frameCustom.h; $("#fU").value = CAM.frameCustom.unit; }
+  $("#fmenu").hidden = false;
+}
+$("#cFrame").onclick = openFrameMenu;
+$("#frameLabel").onclick = openFrameMenu;
+$("#fClose").onclick = () => { $("#fmenu").hidden = true; };
+$("#fOpts").onclick = (e) => {
+  const b = e.target.closest("[data-f]"); if (!b) return;
+  CAM.frameSel = b.dataset.f; localStorage.setItem("cam-frame-sel", CAM.frameSel);
+  $("#fmenu").hidden = true; renderCamUI();
+  const f = currentFrame(); camToast(f ? `Frame ${f.short}${f.product ? ", prints at this size" : ""}` : "No frame");
+};
+$("#fApply").onclick = () => {
+  const w = parseFloat($("#fW").value), h = parseFloat($("#fH").value);
+  if (!(w > 0 && h > 0)) { camToast("Type the width and height"); return; }
+  CAM.frameCustom = { w, h, unit: $("#fU").value }; CAM.frameSel = "custom";
+  localStorage.setItem("cam-frame-custom", JSON.stringify(CAM.frameCustom)); localStorage.setItem("cam-frame-sel", "custom");
+  document.activeElement && document.activeElement.blur();
+  $("#fmenu").hidden = true; renderCamUI();
+};
 function placeFrame() {
-  const f = CFG.frame; const v = $("#video");
+  const f = currentFrame(); const v = $("#video");
   if (!f || !v.videoWidth) return;
   const W = innerWidth, H = innerHeight;
   // area of the video that is visible (object-fit: cover)
@@ -321,7 +393,6 @@ $("#cLast").onclick = closeCamera;
 $("#openCam").onclick = openCamera;
 $("#cFlip").onclick = async () => { CAM.facing = CAM.facing === "user" ? "environment" : "user"; localStorage.setItem("cam-facing", CAM.facing); await startStream(); };
 $("#cGrid").onclick = () => { CAM.grid = !CAM.grid; localStorage.setItem("cam-grid", CAM.grid ? "1" : "0"); renderCamUI(); };
-$("#cFrame").onclick = () => { CAM.frame = !CAM.frame; localStorage.setItem("cam-frame", CAM.frame ? "1" : "0"); renderCamUI(); };
 $("#cTimer").onclick = () => { CAM.timer = { 0: 3, 3: 10, 10: 0 }[CAM.timer] ?? 0; localStorage.setItem("cam-timer", CAM.timer); renderCamUI(); };
 $("#cFlash").onclick = async () => {
   const modes = ["off"];
@@ -352,7 +423,7 @@ $("#camView").addEventListener("touchmove", (e) => { if (CAM.pinch && e.touches.
 $("#camView").addEventListener("touchend", () => (CAM.pinch = null));
 const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1;
 // volume keys do not reach web pages; Enter / space on a Bluetooth shutter remote do
-document.addEventListener("keydown", (e) => { if ($("#camView").classList.contains("on") && (e.key === "Enter" || e.key === " " || e.key === "AudioVolumeUp" || e.key === "AudioVolumeDown")) { e.preventDefault(); shoot(); } });
+document.addEventListener("keydown", (e) => { if ($("#camView").classList.contains("on") && !e.target.closest("input, select") && (e.key === "Enter" || e.key === " " || e.key === "AudioVolumeUp" || e.key === "AudioVolumeDown")) { e.preventDefault(); shoot(); } });
 $("#shutter").onclick = () => shoot();
 async function shoot() {
   if (CAM.busy || !CAM.track) return;
@@ -367,7 +438,7 @@ async function shoot() {
     const url = URL.createObjectURL(blob); $("#cLast").style.backgroundImage = `url(${url})`;
     CAM.sent++; $("#cSent").textContent = CAM.sent;
     const file = new File([blob], `cam_${Date.now()}.jpg`, { type: "image/jpeg" });
-    onFiles([file]);
+    onFiles([file], frameProduct());
     camToast("Sending to the stall ✓");
   } finally { CAM.busy = false; $("#countdown").hidden = true; }
 }
@@ -401,6 +472,7 @@ function send(it) {
     const fd = new FormData();
     fd.append("device", localStorage.getItem("device") || $("#device").value.trim() || "phone");
     fd.append("files", it.blob, it.name);
+    if (it.product) fd.append("product", it.product);
     const x = new XMLHttpRequest();
     x.open("POST", "/api/upload");
     x.timeout = 60000;
@@ -435,7 +507,7 @@ async function pump() {
   await loadConfig();
   if (location.hash === "#camera" && canLive()) openCamera();
   const saved = (await store("all")) || [];
-  for (const s of saved) { const it = { key: s.key, blob: s.blob, name: s.name, state: "queued", tries: 0 }; items.push(it); addTile(it); }
+  for (const s of saved) { const it = { key: s.key, blob: s.blob, name: s.name, product: s.product || "", state: "queued", tries: 0 }; items.push(it); addTile(it); }
   pump();
   setInterval(loadConfig, 10000);
   window.addEventListener("online", pump);

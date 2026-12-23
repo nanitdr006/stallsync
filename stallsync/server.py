@@ -234,12 +234,12 @@ def create_app(hub) -> FastAPI:
         return FileResponse(path, headers=NO_CACHE)
 
     # ---- upload from phones ----------------------------------------------
-    def submit(data: bytes, source: str, name: str):
+    def submit(data: bytes, source: str, name: str, product: str | None = None):
         with hub.lock:  # never lands in an event that is being closed
-            return hub.ingestor.submit_bytes(data, source, name)
+            return hub.ingestor.submit_bytes(data, source, name, product)
 
     @app.post("/api/upload")
-    async def upload(files: list[UploadFile] = File(...), device: str = Form("phone")):
+    async def upload(files: list[UploadFile] = File(...), device: str = Form("phone"), product: str = Form("")):
         if not cfg.get("sources.upload.enabled", True):
             raise HTTPException(403, "Phone upload is turned off in settings")
         source = "phone:" + (safe_name(device, 24) or "phone")
@@ -257,7 +257,8 @@ def create_app(hub) -> FastAPI:
                 else:
                     results.append({"name": f.filename, "ok": False, "error": "not a photo"})
                     continue
-            pid, new = await run_in_threadpool(submit, data, source, name)
+            prod = product if product in (cfg.get("products") or {}) else None  # chosen in the phone camera
+            pid, new = await run_in_threadpool(submit, data, source, name, prod)
             results.append({"name": f.filename, "ok": True, "id": pid, "duplicate": not new})
         return {"results": results}
 
@@ -268,15 +269,18 @@ def create_app(hub) -> FastAPI:
                 "event": cfg.get("event.name"),
                 "enabled": bool(cfg.get("sources.upload.enabled", True)),
                 "https_port": int(cfg.get("server.https_port", 8443) or 0),
-                "frame": frame_info()}
+                "frame": frame_info(),
+                "frames": [frame_info(k) for k in (cfg.get("products") or {})],
+                "active_product": cfg.get("active_product")}
 
-    def frame_info() -> dict:
-        """Shape of the photo on the active product, for the camera's guide frame."""
-        p = cfg.product()
+    def frame_info(pid: str | None = None) -> dict:
+        """Shape of the photo on a product (default: the active one), for the camera's guide frame."""
+        p = cfg.product(pid) if pid else cfg.product()
         b = float(p.get("border_in") or 0)
         w, h = (max(0.1, float(v) - 2 * b) for v in p["size_in"])
         area = p.get("photo_area") or [0, 0, 1, 1]
-        return {"aspect": (w * area[2]) / (h * area[3]), "label": p.get("label", ""),
+        return {"id": p.get("id") or pid or cfg.get("active_product"),
+                "aspect": (w * area[2]) / (h * area[3]), "label": p.get("label", ""), "size_in": p.get("size_in"),
                 "match_orientation": bool(p.get("match_orientation", True))}
 
     # ---- photo actions ---------------------------------------------------
@@ -456,7 +460,8 @@ def create_app(hub) -> FastAPI:
     async def queue_action(action: str, body: dict | None = None):
         q = hub.queue
         if action == "flush":
-            q.flush((body or {}).get("product"))
+            b = body or {}
+            q.flush(b.get("product"), None if b.get("sheet") is None else int(b["sheet"]))
         elif action == "pause":
             q.pause()
         elif action == "resume":
@@ -466,11 +471,11 @@ def create_app(hub) -> FastAPI:
         return q.state()
 
     @app.get("/api/sheet/preview.jpg")
-    async def pending_sheet(product: str):
+    async def pending_sheet(product: str, sheet: int = 0):
         """The sheet being filled, as it will print (live preview on the Live page)."""
         if product not in (cfg.get("products") or {}):
             raise HTTPException(404)
-        data = await run_in_threadpool(hub.queue.preview_sheet, product)
+        data = await run_in_threadpool(hub.queue.preview_sheet, product, max(0, sheet))
         return Response(data, media_type="image/jpeg", headers=NO_CACHE)
 
     @app.post("/api/sheet/remove")
@@ -483,7 +488,8 @@ def create_app(hub) -> FastAPI:
 
     @app.post("/api/sheet/clear")
     async def sheet_clear(body: dict):
-        await run_in_threadpool(hub.queue.clear_sheet, str(body.get("product", "")))
+        sheet = body.get("sheet")
+        await run_in_threadpool(hub.queue.clear_sheet, str(body.get("product", "")), None if sheet is None else int(sheet))
         return hub.queue.state()
 
     @app.post("/api/printer/{action}")
@@ -555,6 +561,7 @@ def create_app(hub) -> FastAPI:
         old_pin = pin()
         old_name = cfg.get("event.name")
         timer_was = bool(cfg.get("print.batch_timer", True))
+        full_was = bool(cfg.get("print.auto_print_full", False))
         if "event" in changes and "folder" in (changes["event"] or {}):
             raise HTTPException(400, "Use Events to change the event folder")
         try:
@@ -566,6 +573,8 @@ def create_app(hub) -> FastAPI:
         hub.queue.sync_printers()
         if cfg.get("print.batch_timer", True) and not timer_was:
             hub.queue.restart_timers()
+        if cfg.get("print.auto_print_full", False) and not full_was:
+            hub.queue.print_full_sheets()
         bus.publish("settings", settings=settings_payload())
         resp = JSONResponse(settings_payload())
         if pin() and pin() != old_pin:

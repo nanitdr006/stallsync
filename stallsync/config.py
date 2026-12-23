@@ -115,7 +115,8 @@ DEFAULTS: dict = {
         "paper": "auto",  # auto = tell the printer the sheet size (A4, A3...), driver = use the driver's setting
         "copies": 1,  # pieces per photo in auto mode
         "batch_wait_sec": 15,  # wait this long to fill a sheet, then print what we have
-        "batch_timer": True,  # False = a sheet prints only when it is full or you press Print sheet now
+        "batch_timer": False,  # True = a part-full sheet prints by itself after batch_wait_sec
+        "auto_print_full": False,  # True = a full sheet prints by itself; False = it waits for Print
         "mirror": False,  # print mirror image (sublimation / transfer paper)
         "sheet_copies": 1,  # print every sheet this many times
         # per printer: quality (driver|high|normal|draft), color (driver|color|mono), media / bin

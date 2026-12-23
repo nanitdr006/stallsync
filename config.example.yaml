@@ -117,7 +117,8 @@ print:
   paper: auto                      # auto = tell the printer the sheet size (A4, A3...), driver = use its setting
   copies: 1                        # pieces per photo in auto mode
   batch_wait_sec: 15               # wait to fill the sheet, then print whatever is there
-  batch_timer: true                # false = a sheet prints only when full, or when you press Print sheet now
+  batch_timer: false               # true = a part-full sheet prints by itself after batch_wait_sec
+  auto_print_full: false           # true = a full sheet prints by itself; false = it waits until you press Print
   scale: fill                      # fill = actual size (recommended), fit = shrink into the printable area
   mirror: false                    # mirror image, for sublimation / transfer paper
   sheet_copies: 1                  # print every sheet this many times
