@@ -29,6 +29,27 @@ log = logging.getLogger("stallsync.server")
 
 MAX_UPLOAD = 60 * 1024 * 1024
 NO_CACHE = {"Cache-Control": "no-store"}
+# files whose link carries ?v=<build>: the link changes with every version, so the browser may keep them
+IMMUTABLE = "public, max-age=31536000, immutable"
+GZIP_TYPES = (".js", ".css", ".html", ".svg", ".json")
+
+
+class FastText:
+    """Gzip only what shrinks (pages, scripts, styles, JSON state), never photos, PDFs or
+    the websocket: JPEG and PNG are already compressed, and zipping them only costs time."""
+
+    def __init__(self, app):
+        from starlette.middleware.gzip import GZipMiddleware
+        self.app = app
+        self.zipped = GZipMiddleware(app, minimum_size=1024, compresslevel=6)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            if (path.endswith(GZIP_TYPES) or path in ("/", "/up", "/c", "/login")
+                    or path in ("/api/state", "/api/settings", "/api/photos", "/api/designs", "/api/report")):
+                return await self.zipped(scope, receive, send)
+        return await self.app(scope, receive, send)
 COOKIE = "stallsync_auth"
 # reachable without the dashboard PIN (phones / customers)
 PUBLIC_EXACT = {"/up", "/c", "/api/upload", "/api/upload/config", "/login", "/favicon.ico", "/icon.png", "/api/ping"}
@@ -64,6 +85,7 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
     app = FastAPI(title="Dear Moments", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
     web = resource_dir() / "web"
     app.mount("/static", StaticFiles(directory=str(web)), name="static")
+    app.add_middleware(FastText)
 
     def build_id() -> str:
         """Changes whenever the app or its web files change (version + file times and sizes)."""
@@ -107,8 +129,10 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         path = request.url.path
         if path in PUBLIC_EXACT or path.startswith(PUBLIC_PREFIX) or authed(request.cookies):
             resp = await call_next(request)
-            if path.startswith("/static/"):  # always ask before reusing a saved copy (cheap: 304)
-                resp.headers["Cache-Control"] = "no-cache"
+            if path.startswith("/static/"):
+                # versioned links are kept for good (instant loading); others are checked (cheap: 304)
+                ok = resp.status_code == 200 and request.query_params.get("v")
+                resp.headers["Cache-Control"] = IMMUTABLE if ok else "no-cache"
             return resp
         if path.startswith(("/api/", "/media/", "/qr/")):
             return JSONResponse({"detail": "Dashboard PIN needed"}, status_code=401)

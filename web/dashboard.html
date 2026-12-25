@@ -5,24 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dear Moments</title>
 <link rel="icon" href="/icon.png">
+<link rel="preload" href="/static/brand/logo-compact.webp" as="image">
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/motion.js" defer></script>
+<script src="/static/dashboard.js" defer></script>
 <script>document.documentElement.dataset.theme = localStorage.getItem("ss-theme") || "light";</script>
 </head>
 <body>
+<div class="splash" id="splash" aria-hidden="true"><div class="splash-mark"><img src="/static/brand/mark.webp" alt=""><i></i><i></i></div></div>
 <div class="app">
 
 <!-- ============ sidebar ============ -->
 <aside class="side">
-  <div class="brand"><img src="/static/brand/logo-compact.png" alt="Dear Moments"><span id="version">v—</span></div>
+  <div class="brand"><img src="/static/brand/logo-compact.webp" width="420" height="214" alt="Dear Moments" decoding="async"><span id="version">v—</span></div>
   <nav id="nav">
+    <div class="nav-label">Studio</div>
     <a data-page="live" class="on"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Live photos<span class="navcount" id="navReady"></span></a>
     <a data-page="queue"><svg viewBox="0 0 24 24"><path d="M7 8V3h10v5M6 17H4v-7h16v7h-2M7 14h10v7H7z"/></svg>Print queue<span class="navcount warn" id="navQueue"></span></a>
-    <a data-page="print"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Print settings</a>
-    <a data-page="products"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 7h3v3H8zM13 7h3v3h-3zM8 13h3v3H8zM13 13h3v3h-3z"/></svg>Products &amp; sheets</a>
-    <a data-page="designs"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.6-.8 1.6-1.6 0-1.3-1.1-1.6-1.1-2.8 0-1 .8-1.6 1.8-1.6H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7" r="1.2"/></svg>Designs</a>
     <a data-page="sales"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Sales</a>
-    <a data-page="events"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Events</a>
+    <div class="nav-label">Set up</div>
+    <a data-page="products"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 7h3v3H8zM13 7h3v3h-3zM8 13h3v3H8zM13 13h3v3h-3z"/></svg>Sizes &amp; sheets</a>
+    <a data-page="designs"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.6-.8 1.6-1.6 0-1.3-1.1-1.6-1.1-2.8 0-1 .8-1.6 1.8-1.6H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7" r="1.2"/></svg>Designs</a>
+    <a data-page="print"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Printing</a>
     <a data-page="devices"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>Phones &amp; cameras<span class="navcount ok" id="navDevices"></span></a>
+    <a data-page="customers"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M15.5 4.6a3.2 3.2 0 0 1 0 6.2M17.5 14.3c1.6.7 2.7 2.3 3 4.7"/></svg>Customers<span class="navcount ok" id="navCust"></span></a>
+    <div class="nav-label">Manage</div>
+    <a data-page="events"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Events</a>
     <a data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings<span class="navcount new" id="navUpdate" hidden>NEW</span></a>
   </nav>
   <div class="side-foot">
@@ -80,7 +88,7 @@
         </div>
         <div class="grid" id="grid"></div>
         <div class="empty" id="empty">
-          <div class="empty-art"><img src="/static/brand/mark.png" alt=""></div>
+          <div class="empty-art"><img src="/static/brand/mark.webp" alt=""><i></i><i></i></div>
           <h3>Waiting for the first photo</h3>
           <p>Take a picture with the Canon camera, or scan the phone QR on <a data-goto="devices">Phones &amp; cameras</a>. Photos appear here in about a second.</p>
         </div>
@@ -120,7 +128,8 @@
 
   <!-- ---------- Print queue ---------- -->
   <section class="page" id="page-queue">
-    <h1>Print queue</h1>
+    <div class="page-head"><h1>Print queue</h1></div>
+    <p class="lead">Your printers, the sheets filling now and every sheet sent to the printer, with its PDF.</p>
     <div class="printer-cards" id="printerCards"></div>
     <div class="panel">
       <div class="panel-head"><h2>Sheets filling now</h2><span class="muted small" id="batchInfo"></span></div>
@@ -134,7 +143,7 @@
 
   <!-- ---------- Print settings ---------- -->
   <section class="page" id="page-print">
-    <div class="page-head"><h1>Print settings</h1><div class="grow"></div><span class="problem" id="pr_error"></span><button class="primary" id="pr_save">Save print settings</button></div>
+    <div class="page-head"><h1>Printing</h1><div class="grow"></div><span class="problem" id="pr_error"></span><button class="primary" id="pr_save">Save</button></div>
     <p class="lead">How and when sheets print. Each printer has its own quality, paper type, tray and fine-tuning.</p>
     <div class="settings-grid">
       <div class="panel">
@@ -206,8 +215,8 @@
 
   <!-- ---------- Products ---------- -->
   <section class="page" id="page-products">
-    <div class="page-head"><h1>Products &amp; sheets</h1><div class="grow"></div><button class="primary" id="newProductBtn">+ New product</button></div>
-    <p class="lead">Each product is one magnet or print size. Dear Moments arranges as many as fit on the sheet automatically, on a plain white background.</p>
+    <div class="page-head"><h1>Sizes &amp; sheets</h1><div class="grow"></div><button class="primary" id="newProductBtn">+ New size</button></div>
+    <p class="lead">Each size is one magnet or print size with its paper, price and design. Dear Moments fits as many as possible on each sheet.</p>
     <div class="products-layout">
       <div class="product-list" id="productList"></div>
       <div class="panel editor" id="editor">
@@ -297,7 +306,8 @@
 
   <!-- ---------- Sales ---------- -->
   <section class="page" id="page-sales">
-    <div class="page-head"><h1>Sales</h1><span class="muted" id="salesEvent"></span><div class="grow"></div><a class="btn soft" href="/api/report.csv" download>Download CSV</a></div>
+    <div class="page-head"><h1>Sales</h1><span class="muted" id="salesEvent"></span><div class="grow"></div><a class="btn soft" href="/api/report.csv" download>⬇ Download CSV</a></div>
+    <p class="lead">What this event has printed and earned, by hour, size, phone or camera and printer.</p>
     <div class="sales-top">
       <div class="hero-card"><span>Amount this event</span><b id="heroAmount">–</b><small id="heroSub"></small></div>
       <div class="kpis small" id="salesKpis"></div>
@@ -316,7 +326,7 @@
 
   <!-- ---------- Events ---------- -->
   <section class="page" id="page-events">
-    <h1>Events</h1>
+    <div class="page-head"><h1>Events</h1></div>
     <p class="lead">Each event keeps its own photos, sheets and sales in its own folder. Start a new one for every function or day.</p>
     <div class="panel new-event">
       <h2>Start a new event</h2>
@@ -325,11 +335,12 @@
     <div class="event-list" id="eventsList"></div>
   </section>
 
-  <!-- ---------- Devices ---------- -->
-  <section class="page" id="page-devices">
-    <h1>Phones &amp; cameras</h1>
+  <!-- ---------- Customers ---------- -->
+  <section class="page" id="page-customers">
+    <div class="page-head"><h1>Customers</h1></div>
+    <p class="lead">Customers scan a QR, pick photos from their own gallery, choose a size and design and press Send. Their photos arrive in Live photos with their name.</p>
     <div class="panel cust-panel" id="custPanel">
-      <div class="panel-head"><h2>Customers: scan a QR, send photos from the gallery</h2><div class="grow"></div>
+      <div class="panel-head"><h2>On your stall Wi-Fi</h2><div class="grow"></div>
         <label class="switch-row"><span class="switch"><input type="checkbox" id="cu_on"><i></i></span><span>On</span></label></div>
       <div class="cust-grid">
         <div class="qr-row">
@@ -339,8 +350,7 @@
         <div class="cust-form">
           <p class="muted small">Customers pick photos from their gallery, a size, a design and type their name. Photos arrive in <b>Live photos</b> with their name and the number of magnets they want.</p>
           <a class="url" id="cuUrl" target="_blank"></a>
-          <div class="field-row"><label class="field"><span>Stall Wi-Fi name (for the Wi-Fi QR)</span><input id="cu_ssid" placeholder="e.g. DearMoments"></label>
-            <label class="field"><span>Wi-Fi password</span><input id="cu_pass"></label></div>
+          <p class="small wifi-note" id="cuWifiNote"></p>
           <label class="field"><span>Title on their phone</span><input id="cu_title"></label>
           <label class="field"><span>Message after sending</span><input id="cu_msg"></label>
           <div class="checks">
@@ -378,6 +388,18 @@
         </div>
       </div>
     </div>
+  </section>
+
+  <!-- ---------- Devices ---------- -->
+  <section class="page" id="page-devices">
+    <div class="page-head"><h1>Phones &amp; cameras</h1></div>
+    <p class="lead">Connect your Canon camera and staff phones. Photos arrive in about a second, with no internet.</p>
+    <div class="panel wifi-panel" id="wifiPanel">
+      <div class="panel-head"><h2>Stall Wi-Fi</h2><span class="muted small">Shown as a "join Wi-Fi" QR for staff phones and customers. Leave empty if you don't want it.</span></div>
+      <div class="field-row"><label class="field"><span>Wi-Fi name</span><input id="w_ssid" placeholder="e.g. DearMoments" autocomplete="off"></label>
+        <label class="field"><span>Password</span><input id="w_pass" autocomplete="off"></label>
+        <button class="primary" id="w_save">Save</button></div>
+    </div>
     <div class="cols2">
       <div class="panel qr-panel">
         <h2>Phones: scan to send photos</h2>
@@ -413,18 +435,14 @@
 
   <!-- ---------- Settings ---------- -->
   <section class="page" id="page-settings">
-    <div class="page-head"><h1>Settings</h1><div class="grow"></div><span class="problem" id="s_error"></span><button class="primary" id="s_save">Save settings</button></div>
+    <div class="page-head"><h1>Settings</h1><div class="grow"></div><span class="problem" id="s_error"></span><button class="primary" id="s_save">Save</button></div>
+    <p class="lead">Event details, the default photo look, phone uploads, security and updates. Printing, sizes, designs and Wi-Fi each have their own page.</p>
     <div class="settings-grid">
       <div class="panel">
-        <h2><i class="ic c1"></i>Event</h2>
+        <h2><i class="ic c1"></i>Event details</h2>
         <label class="field"><span>Event name</span><input id="s_event_name"></label>
         <label class="field"><span>Date text (empty = today)</span><input id="s_event_date"></label>
         <label class="field"><span>Currency symbol</span><input id="s_currency" maxlength="4"></label>
-      </div>
-      <div class="panel link-panel">
-        <h2><i class="ic c2"></i>Printing</h2>
-        <p class="muted">Printers, paper, quality, timer and calibration are on their own page.</p>
-        <button class="soft" data-goto="print">Open Print settings →</button>
       </div>
       <div class="panel">
         <h2><i class="ic c3"></i>Default photo look</h2>
@@ -434,14 +452,13 @@
         <button class="soft" id="s_apply_waiting">Re-make photos not printed yet</button>
       </div>
       <div class="panel">
-        <h2><i class="ic c4"></i>Phones</h2>
+        <h2><i class="ic c4"></i>Phone uploads</h2>
         <div class="checks"><label><input type="checkbox" id="s_upload_on"> Phones can send photos with the upload page</label></div>
         <label class="field"><span>Photos from phones</span><select id="s_maxside"><option value="0">Original photo, full quality (recommended)</option><option value="4000">Shrink to 4000 px (faster on slow Wi-Fi)</option><option value="3000">Shrink to 3000 px</option><option value="2400">Shrink to 2400 px (fastest)</option></select></label>
-        <label class="field"><span>Wi-Fi name for the QR code (optional)</span><input id="s_wifi_ssid"></label>
-        <label class="field"><span>Wi-Fi password</span><input id="s_wifi_pw"></label>
+        <p class="muted small">Stall Wi-Fi for the QR codes: <a data-goto="devices" data-anchor="wifiPanel">Phones &amp; cameras</a>.</p>
       </div>
       <div class="panel">
-        <h2><i class="ic c5"></i>Security &amp; look</h2>
+        <h2><i class="ic c5"></i>Security &amp; appearance</h2>
         <label class="field"><span>Dashboard PIN (empty = no PIN; phones never need it)</span><input id="s_pin" inputmode="numeric" maxlength="12"></label>
         <div class="field-row">
           <label class="field"><span>Theme</span><select id="s_theme"><option value="light">Light</option><option value="dark">Dark</option></select></label>
@@ -554,6 +571,6 @@
   </div>
 </div>
 
-<script src="/static/dashboard.js"></script>
+
 </body>
 </html>

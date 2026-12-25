@@ -113,7 +113,7 @@ From then on, every photo the phone takes lands in the hot folder and prints. On
 ## 6. Printer
 
 1. Install the printer driver (A4/A3 inkjet or laser for magnet sheets, or a 4×6 photo printer).
-2. Open **Print settings** and switch the printer on (or leave the Windows default on).
+2. Open **Printing** and switch the printer on (or leave the Windows default on).
 3. **Paper size → Dear Moments sets it** (recommended): each sheet is sent with its own paper size (A4, A3, Letter, 4×6 or your custom size), so you don't have to change the driver. Choose *Printer's own setting* if your driver must decide.
 4. **Size on paper → Actual size** prints at the exact inches, so a 2×2 magnet is exactly 2×2 in. *Shrink to fit* makes everything slightly smaller to fit the printable area.
 5. **Two or more printers:** tick them all. Each sheet goes to whichever printer is free. If one runs out of paper or ink, the others keep going.
@@ -123,23 +123,27 @@ From then on, every photo the phone takes lands in the hot folder and prints. On
 
 ## 7. Using it at the event
 
-The dashboard has a menu on the left:
+The dashboard has a menu on the left in three groups:
 
-| Page | What it is for |
-|---|---|
-| **Live photos** | Every photo as it arrives, totals at the top, and on the right the **Sheet now** panel: a live picture of the sheet being filled, exactly as it will print. Click a piece on it to take it off. Per photo: pieces (− 1 +), **Print**, product, **Edit** (colour and crop), ✕ reject. |
-| **Print settings** | Printers, paper, quality, paper type, tray, test sheet and fine-tuning, timer, copies, mirror. |
-| **Print queue** | One card per printer (ready, printing, paused, problem; pause or resume each), the sheet being filled, and recent sheets with a preview of exactly what was printed. Failed sheets: **Retry** or **Cancel**. |
-| **Products & sheets** | Your magnet and print sizes (see below). |
-| **Sales** | Amount for this event, pieces, sheets, a chart of pieces per hour, and breakdowns per product, phone/camera and printer. **Download CSV** opens in Excel. |
-| **Events** | Start a new event (photos, sheets and sales start from zero) or open an earlier one to reprint. |
-| **Phones & cameras** | QR codes for phones, connected devices, the Canon FTP details and **camera logins** (add one per camera; they work at once), and the USB hot folder. |
-| **Settings** | Event, default photo look, phones, PIN, light/dark theme, sounds, **Updates**. |
+| Group | Page | What it is for |
+|---|---|---|
+| **Studio** (during the event) | **Live photos** | Every photo as it arrives, totals at the top, and on the right the sheets being filled, exactly as they will print, with a tab per size. Click a piece on a sheet to take it off. Per photo: pieces (− 1 +), **Print**, size, **Edit** (colour, design, crop), ✕ reject. |
+| | **Print queue** | One card per printer (ready, printing, paused, problem; pause or resume each), the sheets filling now and recent sheets with a preview and **⬇ PDF**. Failed sheets: **Retry** or **Cancel**. |
+| | **Sales** | Amount for this event, pieces, sheets, a chart of pieces per hour, and breakdowns per size, phone/camera and printer. **Download CSV** opens in Excel. |
+| **Set up** (before the event) | **Sizes & sheets** | Your magnet and print sizes, paper, price and design (see below). |
+| | **Designs** | Ready designs, your own designs and fonts. |
+| | **Printing** | Printers, when to print (full sheets, timer), paper, quality, paper type, tray, test sheet and fine-tuning, copies, mirror, logo between photos. |
+| | **Phones & cameras** | The **stall Wi-Fi** (name and password for the "join Wi-Fi" QR codes, set here only), QR codes for staff phones, connected devices, the Canon FTP details and **camera logins**, and the USB hot folder. |
+| | **Customers** | The customer QR page on your Wi-Fi and the link that works on mobile data, with the poster. |
+| **Manage** | **Events** | Start a new event (photos, sheets and sales start from zero) or open an earlier one to reprint. |
+| | **Settings** | Event details, default photo look, phone uploads, PIN, light/dark theme, sounds, **Updates**. |
+
+The dashboard moves smoothly: the menu and tabs have a sliding highlight, new photos spring in, a photo flies onto the sheet when you press **Print**, and a sheet flies to the printer when you print it. Numbers count up, cards tilt a little under the mouse and windows spring open. If Windows is set to show fewer animations (Settings → Accessibility → Visual effects → *Animation effects* off), Dear Moments turns them off too.
 
 Top bar: event name, **Auto print / Approve first**, the product **new photos** are made as, printer status (click a printer to pause or resume it), **Print all sheets** and **Pause**.
 
 ### Busy time: fast workflow
-- **Sheets wait for you:** a full sheet does **not** print by itself. Photos that do not fit start the next sheet, and every waiting sheet is shown with its own preview, **Print** and **Clear** buttons (on Live photos, with a tab per size, and on Print queue). Click a piece on a preview to take that photo off. To print full sheets automatically, switch on **Print full sheets by themselves** (under the sheets, or on Print settings).
+- **Sheets wait for you:** a full sheet does **not** print by itself. Photos that do not fit start the next sheet, and every waiting sheet is shown with its own preview, **Print** and **Clear** buttons (on Live photos, with a tab per size, and on Print queue). Click a piece on a preview to take that photo off. To print full sheets automatically, switch on **Print full sheets by themselves** (under the sheets, or on Printing).
 - **Sheet timer on/off:** *on* also prints a part-full sheet after N seconds; *off* (the default) waits for you, so no paper is wasted at rush hour.
 - **Select many photos:** tick the ✓ on photos (or click photos once one is ticked, Shift-click for a range, **Select waiting** for all), then use the bar at the bottom: pieces, **Add to sheet**, **🎨 Colour**, print as another product, **Reject**.
 - **Colour:** **Edit** on a photo opens filters (Natural, Vivid, Warm, Cool, Indoor, Outdoor, Soft, B&W, Sepia), **Auto fix**, brightness, contrast, colour, warmth and sharpness, with a live preview of the finished magnet (hold *compare* to see the original). Apply it to one photo, the selected photos, or **🎨 Colour for all** photos not printed yet, and tick *Also use this look for new photos* to make it the default. **Save & add to sheet** does both in one click.
@@ -164,11 +168,11 @@ Open **Designs** in the dashboard. A design is the frame, words and decorations 
   - Bundled designs are never changed: saving one makes your own copy. **Save as a copy** makes variations.
 - **Upload a PNG frame:** a PNG with a see-through window (from Canva or Photoshop). Dear Moments finds the window and puts the photo there; add words on top if you like.
 - **Fonts:** 20 fonts are included (script, handwriting, bold and elegant styles, all free to use: see `web/fonts/LICENSES.txt`). **Add a font** takes any `.ttf` or `.otf` file you have the right to use.
-- **Logo between photos:** on **Print settings → Logo between photos**, switch it on to print your logo in every white gap between two photos on the sheet (for example the 2×2 sheets). Upload your own logo (a PNG with a see-through background) or use the Dear Moments heart, choose the size, the sizes that get it, and *also in the blank edge*. The logo needs room: set **Gap between photos** to 0.3–0.4 in with *Set for ticked sizes* (0.1 in gives a tiny logo). The sheet previews show it.
+- **Logo between photos:** on **Printing → Logo between photos**, switch it on to print your logo in every white gap between two photos on the sheet (for example the 2×2 sheets). Upload your own logo (a PNG with a see-through background) or use the Dear Moments heart, choose the size, the sizes that get it, and *also in the blank edge*. The logo needs room: set **Gap between photos** to 0.3–0.4 in with *Set for ticked sizes* (0.1 in gives a tiny logo). The sheet previews show it.
 
 ## 9. Customers send photos from their own phone
 
-On **Phones & cameras → Customers** you get a QR code (and a Wi-Fi QR if you type the stall Wi-Fi name and password). Customers scan it, then on their phone:
+On the **Customers** page you get a QR code (and a Wi-Fi QR once the stall Wi-Fi name is set on **Phones & cameras**). Customers scan it, then on their phone:
 
 1. type their name, choose a size and a design (and the words, for designs with editable text),
 2. pick photos from their **gallery** and how many magnets of each, with a 👀 preview in the design,
@@ -186,7 +190,7 @@ Below the customer QR, switch on **📶 From anywhere**. Dear Moments then gives
 - **My own Cloudflare link** (free Cloudflare account and your own domain): the same address at every event, so a printed poster keeps working. In Cloudflare Zero Trust → Networks → Tunnels, create a tunnel, add a public hostname (e.g. `photos.yourdomain.com`) with service `http://localhost:8091`, and paste the tunnel token and the address into Dear Moments.
 - Photos travel over the internet, so on a weak signal big originals take longer. The stall Wi-Fi QR keeps working at the same time for customers who join your Wi-Fi.
 
-## 10. Products & sheets (sizes)
+## 10. Sizes & sheets
 
 Every product is one magnet or print size, printed as the plain photo on a **white sheet** (no colours, frames or text unless you switch them on).
 
@@ -204,14 +208,15 @@ Every product is one magnet or print size, printed as the plain photo on a **whi
 - **Margin, gap, cut marks**, a small sheet number at the bottom, *Turn sheet* (best fit, portrait, landscape), or a **fixed grid** (columns × rows).
 - **Photo options:** crop (faces kept in the middle, centre, or whole photo), a thin **white border** around each piece, print quality (DPI), turning the piece for landscape photos, and an optional PNG frame or text if you ever want them.
 - **Price** per piece, used by Sales.
-- **New product**, **Duplicate**, **Delete**, **Save**, or **Save & use for new photos**.
+- **New size**, **Duplicate**, **Delete**, **Save**, or **Save & use for new photos**.
 
 Other settings: colour style (natural, indoor, outdoor, warm, vivid, black and white) with brightness, contrast and colour sliders. Press **Apply to photos not printed yet** after changing them.
 
 ## 11. Why it is fast
 
 - Nothing is polled: each photo is handled the moment it lands (folder events, FTP callback, upload).
-- Phones shrink photos to 2400 px before sending. A 2×3 magnet only needs 600×900 px.
+- Phones send the original photo straight over the stall Wi-Fi; nothing is re-compressed on the way.
+- The dashboard opens in about a third of a second: its files are compressed, and after the first time they load from the browser's own memory (nothing is downloaded again until the next update). Logos are small WebP pictures, photos load only when they scroll into view, and the animations use only the graphics card (smooth 60 frames per second).
 - Large camera JPEGs are decoded at reduced size (JPEG draft mode) when the print doesn't need full resolution.
 - 3 photos are processed in parallel, and frames stay in memory.
 - In tests, hot folder → finished sheet takes about **0.7 s plus the batch wait**.
@@ -224,15 +229,15 @@ Other settings: colour style (natural, indoor, outdoor, warm, vivid, black and w
 | Camera FTP fails | Check the IP and port 2121, passive mode ON, and the login on **Phones & cameras**. |
 | Photo appears twice | It can't: identical files are detected and ignored. |
 | Printer chip is orange "Save-only" | `print.backend` is `folder` in `C:\DearMoments\config.yaml`. Set it to `auto`. |
-| Magnets are slightly too small or big | Print settings → Size on paper → **Actual size**, Paper size → **Dear Moments sets it**; then **Print test sheet** and fine-tune *Size* %. |
+| Magnets are slightly too small or big | Printing → Size on paper → **Actual size**, Paper size → **Dear Moments sets it**; then **Print test sheet** and fine-tune *Size* %. |
 | Phone: "Open full camera" shows "connection is not private" | Expected the first time: **Advanced → Proceed**. If the camera stays black, allow the camera for the page in the browser's site settings. |
-| Print is cut at the edges | Increase the sheet **margin** on Products & sheets (most printers can't print the last 0.15–0.2 in). |
+| Print is cut at the edges | Increase the sheet **margin** on Sizes & sheets (most printers can't print the last 0.15–0.2 in). |
 | "Dear Moments is already running" | It is in the tray next to the clock. Right-click the camera icon → Open dashboard. |
 | Update says "No internet connection" | Connect the laptop to the internet (phone hotspot is fine), then **Check for updates** again. |
 | Old photos printed when starting | Only photos newer than the start of the event are picked up. Start a new event (Events) for each function. |
 | A printer chip stays red but the printer works | Some drivers report "offline" wrongly. Untick **Check the printer is ready before each sheet** in Settings, then click the chip to resume. |
 | Forgot the dashboard PIN | Open `C:\DearMoments\config.yaml`, set `dashboard_pin: ""`, and restart Dear Moments. |
-| Sales amount is 0 | Set the **Price** of each product on Products & sheets. |
+| Sales amount is 0 | Set the **Price** of each size on Sizes & sheets. |
 | Printer starts a while after **Print** | Dear Moments hands the sheet to Windows at once (the dashboard says "Sheet N sent … in 0.x s"). If the printer still waits, open the printer's **Printer properties → Advanced** and choose **Start printing immediately**, and turn off any "print after the last page is spooled" option. |
 | Mobile-data link says "no internet" | The laptop itself needs internet: connect a phone by USB cable and switch on USB tethering, then press **↻ Reconnect**. |
 | Something else | Send `C:\DearMoments\stallsync.log`. |
@@ -258,6 +263,8 @@ Code layout: `stallsync/layout.py` (sheet presets and auto arrange), `imaging.py
 `server.py` (API and WebSocket), `updater.py`, `main.py` (tray app), `web/` (dashboard and phone page).
 
 ## Version history
+
+- **3.5:** smooth, springy animations across the whole dashboard (sliding menu and tab highlight, photos spring in, a photo flies onto the sheet and a sheet flies to the printer, numbers count up, cards tilt and light up under the mouse, windows and messages spring in and out, a short logo intro); clearer menu in three groups (Studio, Set up, Manage) with simple page names: **Sizes & sheets**, **Printing** and a new **Customers** page; the stall Wi-Fi is set in one place (Phones & cameras); faster loading (compressed files kept by the browser, 5× smaller logos, also on the customer page over mobile data) and a faster photo list with hundreds of photos.
 
 - **3.4:** full original quality: phones and customers send the original photo (no shrinking), pieces and sheets are saved at top JPEG quality and Windows prints with photo-quality scaling; every sheet is also saved as a **PDF** of its real paper size (same pixels) with a **⬇ PDF** download on Recent sheets and on each waiting sheet; **Print** goes to the printer at once (straight from memory; the PDF is made afterwards); customers can send photos over their own **mobile data** through a secure internet link (Cloudflare), showing only the customer page; fixed live updates being missed while the phone camera server was on.
 - **3.3:** designs: 13 ready designs (love doodles with a name, Together maroon, Together forever wave, Little joy, wood and red polaroids and more), a design editor (words with `{name}` and accent fonts, photo window and shape, backgrounds, doodles, confetti, hearts, waves, clouds, rainbows, stickers), PNG frame upload, a design per size, per photo or for many photos; 20 bundled fonts plus font upload; your logo in the white gaps between photos (optional, per size); a customer QR page where customers send photos from their gallery with their name, size, design and number of magnets; a printable A4 poster with the QR codes.

@@ -73,15 +73,18 @@ function toast(message, level = "error") {
   message = String(message || "Something went wrong");
   // the same message again: refresh the one on screen instead of stacking copies
   const same = [...$("#alerts").children].find((x) => x.dataset.msg === message);
-  if (same) { same.classList.remove("bump"); void same.offsetWidth; same.classList.add("bump"); clearTimeout(same._t); same._t = setTimeout(() => same.remove(), level === "error" ? 12000 : 4000); return; }
-  while ($("#alerts").children.length >= 4) $("#alerts").lastElementChild.remove();
+  const life = level === "error" ? 12000 : 4000;
+  if (same && !same._leaving) { same.classList.remove("bump"); void same.offsetWidth; same.classList.add("bump"); clearTimeout(same._t); same._t = setTimeout(() => M.out(same), life); return; }
+  const live = [...$("#alerts").children].filter((x) => !x._leaving);
+  for (const old of live.slice(2)) M.out(old);  // at most 3 on screen, so they never hide the sheet buttons
   const el = document.createElement("div");
   el.dataset.msg = message;
   el.className = "toast " + (level === "error" ? "" : "info");
   el.innerHTML = `<b>${level === "error" ? "!" : "✓"}</b><span>${esc(message)}</span>`;
-  el.onclick = () => el.remove();
+  el.style.setProperty("--life", life + "ms");
+  el.onclick = () => M.out(el);
   $("#alerts").prepend(el);
-  el._t = setTimeout(() => el.remove(), level === "error" ? 12000 : 4000);
+  el._t = setTimeout(() => M.out(el), life);
   if (level === "error") beep(330, 250, 3);
 }
 // a bug in one part of the screen must not freeze the rest: report it once, keep going
@@ -102,11 +105,12 @@ $("#themeBtn").onclick = () => setTheme(document.documentElement.dataset.theme =
 
 function go(page, anchor) {
   if (S.page === "products" && page !== "products" && E.dirty && !confirm("You have unsaved product changes. Leave without saving?")) return;
+  if (!document.getElementById("page-" + page)) page = "live";
   S.page = page;
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
   $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + page));
   if (location.hash !== "#" + page) history.replaceState(null, "", "#" + page);
-  const r = { products: openProducts, designs: openDesigns, sales: renderSalesPage, events: openEvents, devices: renderDevicesPage, settings: openSettings, queue: renderQueuePage, print: openPrint, live: () => { $("#sheetList").dataset.key = ""; renderSheet(); } }[page];
+  const r = { products: openProducts, designs: openDesigns, sales: renderSalesPage, events: openEvents, devices: renderDevicesPage, customers: openCustomers, settings: openSettings, queue: renderQueuePage, print: openPrint, live: () => { $("#sheetList").dataset.key = ""; $("#sheetList")._want = ""; renderSheet(); } }[page];
   if (r) Promise.resolve(r()).then(() => {
     if (anchor) { const el = $("#" + anchor); el?.scrollIntoView({ behavior: "smooth", block: "center" }); el?.classList.add("flash"); setTimeout(() => el?.classList.remove("flash"), 1500); }
   }).catch((e) => toast(e.message));
@@ -175,8 +179,12 @@ function upsertPhoto(p, isLive = false) {
     el.className = "card"; el.dataset.id = p.id;
     S.cards.set(p.id, el);
     const grid = $("#grid");
-    const after = [...S.cards.keys()].filter((id) => id > p.id).sort((a, b) => a - b)[0];
+    // newest first: a new photo (the usual case) goes straight to the top without searching
+    let after;
+    if (p.id < (S.maxId || 0)) for (const id of S.cards.keys()) if (id > p.id && (after === undefined || id < after)) after = id;
+    S.maxId = Math.max(S.maxId || 0, p.id);
     if (after) grid.insertBefore(el, S.cards.get(after)?.nextSibling || null); else grid.prepend(el);
+    if (isLive) M.arrive(el);
   }
   el.innerHTML = cardHTML(p);
   el.classList.toggle("attention", p.status === "ready" && S.state?.mode === "approve");
@@ -185,7 +193,7 @@ function upsertPhoto(p, isLive = false) {
   el.hidden = !matchesFilter(p);
   $(".img", el).style.aspectRatio = `${productAspect(productOf(p))}`;
   if (isLive && S.state?.mode === "approve" && ((!old) || (old.status !== "ready" && p.status === "ready"))) beep(988, 90, old ? 2 : 1);
-  updateCounts();
+  if (!S.loading) updateCounts();
 }
 function updateCounts() {
   const counts = { all: 0, ready: 0, queued: 0, printed: 0, rejected: 0, error: 0 };
@@ -199,6 +207,7 @@ $("#tabs").addEventListener("click", (e) => {
   S.filter = b.dataset.f;
   $$("#tabs button").forEach((x) => x.classList.toggle("on", x === b));
   for (const [id, el] of S.cards) el.hidden = !matchesFilter(S.photos.get(id));
+  M.stagger([...$("#grid").children].filter((c) => !c.hidden).slice(0, 24), 22);
   for (const id of [...S.sel]) if (!matchesFilter(S.photos.get(id))) S.sel.delete(id);
   renderSel();
 });
@@ -236,6 +245,7 @@ $("#grid").addEventListener("click", async (e) => {
 async function printPhoto(id, copies) {
   copies = copies || copiesOf(id);
   await api(`/api/photos/${id}/print`, { json: { copies } });
+  M.photoToSheet(S.cards.get(id));
   followProduct(S.photos.get(id)?.product);
   toast(`Photo #${id} added to the sheet (${copies}×)`, "info");
 }
@@ -277,7 +287,10 @@ async function bulk(action, extra = {}) {
   if (!ids.length) return;
   try {
     const r = await api("/api/photos/bulk", { json: { ids, action, ...extra } });
-    if (action === "print") followProduct(S.photos.get(ids[0])?.product);
+    if (action === "print") {
+      ids.slice(0, 8).forEach((id, i) => setTimeout(() => M.photoToSheet(S.cards.get(id)), i * 70));
+      followProduct(S.photos.get(ids[0])?.product);
+    }
     const what = { print: "added to the sheet", reject: "rejected", restore: "brought back", product: "changed" }[action];
     toast(`${r.count} photo(s) ${what}`, "info");
     S.sel.clear(); renderSel();
@@ -355,7 +368,8 @@ function renderSheet() {
   }).join("");
   if ($("#sheetTabs").dataset.html !== tabs) { $("#sheetTabs").innerHTML = tabs; $("#sheetTabs").dataset.html = tabs; }
   const key = sheetState(pid);
-  if ($("#sheetList").dataset.key !== key) { $("#sheetList").innerHTML = sheetCardsHTML(pid); $("#sheetList").dataset.key = key; }
+  const list = $("#sheetList");
+  if (list.dataset.key !== key && list._want !== key) { list._want = key; M.swap(list, sheetCardsHTML(pid), key); }
   const timerOn = q.timer === true;
   if (document.activeElement !== $("#timerToggle")) $("#timerToggle").checked = timerOn;
   if (document.activeElement !== $("#fullToggle")) $("#fullToggle").checked = !!q.auto_print_full;
@@ -371,24 +385,31 @@ function renderQueueSheets() {
   const withPieces = Object.keys(prods).filter((k) => bucketOf(k)?.pending);
   const key = withPieces.map(sheetState).join("~");
   const box = $("#queueSheets");
-  if (box.dataset.key === key) return;
-  box.dataset.key = key;
-  box.innerHTML = withPieces.length ? withPieces.map((k) => `<div class="sheet-group"><h3>${esc(prods[k].label)} <span class="muted small">· ${bucketOf(k).pending} piece(s)</span>
+  if (box.dataset.key === key || box._want === key) return;
+  box._want = key;
+  M.swap(box, withPieces.length ? withPieces.map((k) => `<div class="sheet-group"><h3>${esc(prods[k].label)} <span class="muted small">· ${bucketOf(k).pending} piece(s)</span>
       <button class="soft small-btn" data-print-all="${esc(k)}">Print all of this size</button></h3><div class="sheet-row">${sheetCardsHTML(k, { emptyCard: false })}</div></div>`).join("")
-    : '<p class="muted">No photos are waiting on a sheet. Press <b>Print</b> on a photo in Live photos to add it.</p>';
+    : '<p class="muted">No photos are waiting on a sheet. Press <b>Print</b> on a photo in Live photos to add it.</p>', key);
 }
 async function sheetClick(e) {
   const tab = e.target.closest("[data-prod]");
   if (tab) { S.sheetProd = tab.dataset.prod; renderSheet(); return; }
   const all = e.target.closest("[data-print-all]");
-  if (all) { try { renderQueue(await api("/api/queue/flush", { json: { product: all.dataset.printAll } })); toast("Sent to the printer", "info"); } catch (err) { toast(err.message); } return; }
+  if (all) {
+    try {
+      const q = await api("/api/queue/flush", { json: { product: all.dataset.printAll } });
+      all.closest(".sheet-group")?.querySelectorAll(".sheet-card").forEach((c, i) => setTimeout(() => M.sheetToPrinter(c), i * 90));
+      renderQueue(q); toast("Sent to the printer", "info");
+    } catch (err) { toast(err.message); }
+    return;
+  }
   const card = e.target.closest(".sheet-card"); if (!card) return;
   const product = card.dataset.pid, sheet = +card.dataset.sheet;
   try {
     const hit = e.target.closest(".sc-hits [data-i]");
     if (hit) { renderQueue(await api("/api/sheet/remove", { json: { product, index: +hit.dataset.i } })); toast("Taken off the sheet; the photo is back in Waiting", "info"); return; }
     const act = e.target.closest("[data-sheet-act]")?.dataset.sheetAct;
-    if (act === "print") { renderQueue(await api("/api/queue/flush", { json: { product, sheet } })); toast("Sheet sent to the printer", "info"); }
+    if (act === "print") { const q = await api("/api/queue/flush", { json: { product, sheet } }); M.sheetToPrinter(card); renderQueue(q); toast("Sheet sent to the printer", "info"); }
     else if (act === "clear") {
       if (!confirm("Take every photo off this sheet? They go back to Waiting.")) return;
       renderQueue(await api("/api/sheet/clear", { json: { product, sheet } }));
@@ -471,7 +492,8 @@ function renderLiveKpis() {
     kpi("g1", "cam", "Photos received", num(s.received), `${num(st.devices?.length || 0)} phone(s) / camera(s)`) +
     kpi("g2", "clock", st.mode === "approve" ? "Waiting for you" : "Waiting to print", num(waiting + (st.queue?.buckets || []).reduce((n, b) => n + b.pending, 0)), `arrive → ready ${sec(s.avg_process_sec)}`) +
     kpi("g3", "print", "Pieces printed", num(r.pieces), `${num(r.sheets)} sheet(s) · arrive → printed ${sec(s.avg_to_print_sec)}`) +
-    kpi("g4", "coin", "Amount", esc(money(r.amount)), r.products.some((p) => p.price) ? "" : "Set prices in Products");
+    kpi("g4", "coin", "Amount", esc(money(r.amount)), r.products.some((p) => p.price) ? "" : "Set prices in Sizes &amp; sheets");
+  M.countAll($("#liveKpis"), "live");
 }
 function renderQueue(q) {
   if (q) { S.queue = q; S.queueAt = Date.now(); }
@@ -809,7 +831,7 @@ async function renderProductList() {
       <div class="t"><b>${esc(v.label || k)}</b><span>${esc(sizeText(v.size_in))} · ${lay?.count ?? "?"} on ${esc(v.sheet.preset === "Custom" ? sizeText(v.sheet.size_in) : v.sheet.preset)}</span>
       <div class="muted small">${v.price ? esc(money(v.price)) + " each" : "no price"}</div></div>${k === active ? '<span class="tag">in use</span>' : ""}</div>`;
   });
-  if (E.isNew) items.push(`<div class="pitem sel"><div class="t"><b>${esc(E.p.label || "New product")}</b><span>not saved yet</span></div></div>`);
+  if (E.isNew) items.push(`<div class="pitem sel"><div class="t"><b>${esc(E.p.label || "New size")}</b><span>not saved yet</span></div></div>`);
   $("#productList").innerHTML = items.join("");
 }
 $("#productList").onclick = (e) => {
@@ -834,7 +856,7 @@ function renderEditor(keepDirty = false) {
   const p = E.p; if (!p) return;
   const sh = p.sheet;
   const set = (id, v) => { const el = $("#" + id); if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? ""; };
-  $("#edTitle").textContent = E.isNew ? "New product" : p.label || E.pid;
+  $("#edTitle").textContent = E.isNew ? "New size" : p.label || E.pid;
   $("#edId").textContent = E.isNew ? "" : (E.pid === S.settings.config.active_product ? "Used for new photos" : "");
   set("p_label", p.label); set("p_price", p.price);
   set("p_w", toU(p.size_in[0])); set("p_h", toU(p.size_in[1]));
@@ -965,7 +987,7 @@ function barList(rows, labelFn, valueFn, textFn) {
 function renderSalesPage() {
   const r = S.state?.report; if (!r) return;
   $("#salesEvent").textContent = r.event || "";
-  $("#heroAmount").textContent = money(r.amount);
+  $("#heroAmount").textContent = money(r.amount); M.countUp($("#heroAmount"), "hero");
   $("#heroSub").textContent = `${num(r.pieces)} piece(s) on ${num(r.sheets)} sheet(s)`;
   const avg = r.pieces ? r.amount / r.pieces : 0;
   $("#salesKpis").innerHTML =
@@ -1084,8 +1106,18 @@ function renderDevicesPage() {
   $("#ftpUsers").innerHTML = Object.entries(users).map(([u, pw]) => ftpRow(u, pw)).join("") || ftpRow("", "");
   $("#hotFolders").innerHTML = st.hot_folders.map((f) => `<div class="kv"><span>Folder</span><code>${esc(f)}</code></div>`).join("") || '<p class="muted">No hot folder set.</p>';
   renderDevices(st.devices);
+  const net = S.settings?.config?.network || {};
+  if (!document.activeElement?.closest("#wifiPanel")) { $("#w_ssid").value = net.wifi_ssid || ""; $("#w_pass").value = net.wifi_password || ""; }
+}
+async function openCustomers() {
+  if (!S.settings) S.settings = await api("/api/settings");
   renderCustomerPanel();
 }
+$("#w_save").onclick = async () => {
+  if (await saveSettings({ network: { wifi_ssid: $("#w_ssid").value.trim(), wifi_password: $("#w_pass").value } }, "Stall Wi-Fi saved: the Wi-Fi QR codes are updated")) {
+    document.activeElement?.blur(); renderDevicesPage();
+  }
+};
 const ftpRow = (u, pw) => `<div class="field-row ftp-row"><label class="field"><span>Login</span><input class="fu" value="${esc(u)}" maxlength="24"></label>
   <label class="field"><span>Password</span><input class="fp" value="${esc(pw)}"></label><button class="ghost" data-rm title="Remove">✕</button></div>`;
 $("#ftpAdd").onclick = () => { const n = $$(".ftp-row").length + 1; $("#ftpUsers").insertAdjacentHTML("beforeend", ftpRow(`cam${n}`, String(1000 + Math.floor(Math.random() * 9000)))); };
@@ -1109,7 +1141,7 @@ async function openSettings() {
   set("s_event_name", c.event.name); set("s_event_date", c.event.date_text); set("s_currency", c.report.currency);
   $("#s_look").innerHTML = lookText(c.adjust).map((t) => `<span>${esc(t)}</span>`).join("");
   set("s_upload_on", c.sources.upload.enabled); set("s_maxside", [0, 2400, 3000, 4000].includes(+c.sources.upload.max_side) ? String(+c.sources.upload.max_side || 0) : "0");
-  set("s_wifi_ssid", c.network.wifi_ssid); set("s_wifi_pw", c.network.wifi_password);
+
   set("s_pin", c.server.dashboard_pin); set("s_theme", document.documentElement.dataset.theme); set("s_sound", c.ui?.sound !== false);
   set("s_auto_update", c.update?.auto_check !== false);
   $("#dataDir").textContent = S.state?.data_dir || "";
@@ -1124,7 +1156,6 @@ $("#s_save").onclick = async () => {
     event: { name: v("s_event_name"), date_text: v("s_event_date") },
     report: { currency: v("s_currency").trim() },
     sources: { upload: { enabled: c("s_upload_on"), max_side: parseInt(v("s_maxside")) || 0 } },
-    network: { wifi_ssid: v("s_wifi_ssid"), wifi_password: v("s_wifi_pw") },
     server: { dashboard_pin: v("s_pin").trim() },
     ui: { theme: v("s_theme"), sound: c("s_sound") },
     update: { auto_check: c("s_auto_update") },
@@ -1237,7 +1268,7 @@ async function savePrint(quiet = false) {
     paper: v("pr_paper"), scale: v("pr_scale"), sheet_copies: Math.max(1, Math.min(20, parseInt(v("pr_sheet_copies")) || 1)), mirror: c("pr_mirror"),
     printers: used, printer_options: PR.opts, gap_logo: readGapLogo(),
   } };
-  try { S.settings = await api("/api/settings", { json: changes }); $("#pr_error").textContent = ""; await refreshState(); if (!quiet) toast("Print settings saved", "info"); return true; }
+  try { S.settings = await api("/api/settings", { json: changes }); $("#pr_error").textContent = ""; await refreshState(); if (!quiet) toast("Printing settings saved", "info"); return true; }
   catch (err) { $("#pr_error").textContent = err.message; return false; }
 }
 $("#pr_save").onclick = () => savePrint();
@@ -1600,9 +1631,12 @@ function renderCustomerPanel() {
   $("#cuWifiBox").hidden = !st.wifi; $("#cuStep").textContent = st.wifi ? "2. " : "";
   if (st.wifi) { $("#cuQrWifi").src = "/qr/wifi.png?" + Date.now(); $("#cuWifiName").textContent = c.network.wifi_ssid || ""; }
   renderInternet(st.internet);
+  $("#cuWifiNote").innerHTML = c.network.wifi_ssid
+    ? `Stall Wi-Fi in the QR: <b>${esc(c.network.wifi_ssid)}</b> · <a data-goto="devices" data-anchor="wifiPanel">change</a>`
+    : `Tip: add your stall Wi-Fi name on <a data-goto="devices" data-anchor="wifiPanel">Phones &amp; cameras</a> to show a "join Wi-Fi" QR too.`;
   if (document.activeElement?.closest("#custPanel")) return;  // do not overwrite what is being typed
   $("#cu_on").checked = cu.enabled !== false; $("#cu_title").value = cu.title || ""; $("#cu_msg").value = cu.message || "";
-  $("#cu_ssid").value = c.network.wifi_ssid || ""; $("#cu_pass").value = c.network.wifi_password || "";
+
   $("#cu_name").checked = cu.ask_name !== false; $("#cu_nodesign").checked = cu.allow_no_design !== false; $("#cu_auto").checked = !!cu.auto_print;
   const sel = cu.products || [];
   $("#cu_products").innerHTML = Object.entries(products()).map(([k, v]) => `<label><input type="checkbox" value="${esc(k)}" ${!sel.length || sel.includes(k) ? "checked" : ""}> ${esc(v.label)}${v.price ? ` <small>${esc(money(v.price))}</small>` : ""}</label>`).join("");
@@ -1613,7 +1647,6 @@ async function saveCustomer() {
   const ok = await saveSettings({
     customer: { enabled: $("#cu_on").checked, title: $("#cu_title").value.trim() || "Send your photos", message: $("#cu_msg").value.trim(),
       ask_name: $("#cu_name").checked, allow_no_design: $("#cu_nodesign").checked, auto_print: $("#cu_auto").checked, products: on.length === all.length ? [] : on },
-    network: { wifi_ssid: $("#cu_ssid").value.trim(), wifi_password: $("#cu_pass").value },
   }, "Customer page saved");
   if (ok) { document.activeElement?.blur(); renderCustomerPanel(); }
 }
@@ -1711,11 +1744,18 @@ async function refreshState(full = false) {
   S.state = st;
   renderHeader(); renderQueue(st.queue); renderLiveKpis(); renderDevices(st.devices);
   for (const j of st.jobs) S.jobs.set(j.id, j);
-  if (full) for (const p of [...st.photos].reverse()) upsertPhoto(p);
+  if (full) {
+    S.loading = true;
+    try { for (const p of [...st.photos].reverse()) upsertPhoto(p); } finally { S.loading = false; }
+    if (!S.staggered) { S.staggered = true; M.stagger([...$("#grid").children].filter((c) => !c.hidden).slice(0, 24), 30); }
+  }
   updateCounts();
   if (S.page === "sales") renderSalesPage();
   if (S.page === "queue") renderQueuePage();
   if (S.page === "devices" && full) renderDevicesPage();
+  if (S.page === "customers" && full) renderCustomerPanel();
+  const cu = S.settings?.config?.customer;
+  $("#navCust").textContent = cu && cu.enabled === false ? "" : st.internet?.state === "online" ? "📶" : "";
 }
 function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
@@ -1727,7 +1767,7 @@ function connect() {
       const theme = S.settings.config.ui?.theme; if (theme && !localStorage.getItem("ss-theme")) setTheme(theme);
       await refreshState(true);
       const first = !S.started; S.started = true;
-      if (first) go((location.hash || "#live").slice(1).replace(/[^a-z]/g, "") || "live");
+      if (first) { go((location.hash || "#live").slice(1).replace(/[^a-z]/g, "") || "live"); requestAnimationFrame(() => M.ready()); }
     } catch (e) {}
   };
   ws.onclose = (ev) => {
