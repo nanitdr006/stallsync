@@ -53,12 +53,12 @@ def test_light_logos_are_used_on_every_page():
     for name in ("logo-compact.webp", "logo.webp", "mark.webp"):
         f = WEB / "brand" / name
         assert f.exists() and f.stat().st_size < 70_000, name
-    assert "logo.webp" in (WEB / "customer.html").read_text()  # customers on mobile data load ~5x less
-    assert "logo-compact.webp" in (WEB / "upload.html").read_text()
+    assert "logo.webp" in (WEB / "customer.html").read_text(encoding="utf-8")  # customers on mobile data load ~5x less
+    assert "logo-compact.webp" in (WEB / "upload.html").read_text(encoding="utf-8")
 
 
 def test_menu_is_grouped_and_every_page_is_clear():
-    html = (WEB / "dashboard.html").read_text()
+    html = (WEB / "dashboard.html").read_text(encoding="utf-8")
     nav = re.search(r'<nav id="nav">(.*?)</nav>', html, re.S).group(1)
     assert re.findall(r'class="nav-label">([^<]+)<', nav) == ["Studio", "Set up", "Manage"]
     pages = re.findall(r'data-page="(\w+)"', nav)
@@ -75,16 +75,16 @@ def test_menu_is_grouped_and_every_page_is_clear():
 
 
 def test_animations_respect_reduced_motion_and_use_the_gpu():
-    css = (WEB / "style.css").read_text()
+    css = (WEB / "style.css").read_text(encoding="utf-8")
     assert "prefers-reduced-motion: reduce" in css
-    js = (WEB / "motion.js").read_text()
+    js = (WEB / "motion.js").read_text(encoding="utf-8")
     assert "prefers-reduced-motion" in js
     # the motion layer never animates layout properties
     for kf in re.findall(r"@keyframes dm-[\w-]+ \{(.*?)\}\s*\}?", css, re.S):
         assert not re.search(r"\b(width|height|top|left|margin)\s*:", kf), kf
     # every element id the scripts look up exists in the page
-    html = (WEB / "dashboard.html").read_text()
-    dash = (WEB / "dashboard.js").read_text()
+    html = (WEB / "dashboard.html").read_text(encoding="utf-8")
+    dash = (WEB / "dashboard.js").read_text(encoding="utf-8")
     ids = set(re.findall(r'\$\("#([\w-]+)"\)', dash))
     made = set(re.findall(r'\.id = "([\w-]+)"', dash)) | set(re.findall(r'id="([\w-]+)"', dash))  # created by the script
     missing = {i for i in ids if f'id="{i}"' not in html and i not in made}
