@@ -32,11 +32,18 @@ def add_photo(client, color=(200, 80, 60), w=1500, h=1000):
     return pid
 
 
+def load_closed(path):
+    """Read an image and close the file at once (Windows cannot replace an open file)."""
+    with Image.open(path) as im:
+        im.load()
+        return im.copy()
+
+
 def wait_new(client, pid, old_mtime):
     p = client.hub.db.photo(pid)
     assert wait_for(lambda: client.hub.db.photo(pid)["status"] == "ready" and
                     __import__("os").path.getmtime(client.hub.db.photo(pid)["processed_path"]) > old_mtime, 20)
-    return Image.open(client.hub.db.photo(pid)["processed_path"])
+    return load_closed(client.hub.db.photo(pid)["processed_path"])
 
 
 def test_every_bundled_design_renders_at_every_size():
@@ -72,7 +79,7 @@ def test_photo_gets_a_design_and_text(client):
     h = client.hub
     pid = add_photo(client)
     p = h.db.photo(pid)
-    before = Image.open(p["processed_path"])
+    before = load_closed(p["processed_path"])
     t0 = time.time()
     time.sleep(0.05)
     r = client.post("/api/photos/adjust", json={"ids": [pid], "keep_look": True, "design": "red-polaroid",
