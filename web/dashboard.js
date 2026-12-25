@@ -34,7 +34,8 @@ const num = (v) => Number(v || 0).toLocaleString();
 const money = (v) => `${S.state?.report?.currency || ""}${Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const compact = (v) => (v >= 1e7 ? (v / 1e7).toFixed(1) + " Cr" : v >= 1e5 ? (v / 1e5).toFixed(1) + " L" : v >= 1e4 ? (v / 1e3).toFixed(1) + "K" : num(v));
 const fmtIn = (v) => +(+v).toFixed(2);
-const SRC_KIND = { phone: "Phone", folder: "USB / folder", ftp: "Camera", upload: "Phone" };
+const SRC_KIND = { phone: "Phone", folder: "USB / folder", ftp: "Camera", upload: "Phone", customer: "Customer" };
+const copiesOf = (id) => S.copies[id] || S.photos.get(id)?.wanted || 1;
 function srcName(src) {
   const [kind, ...rest] = String(src || "unknown").split(":");
   const name = rest.join(":").replace(/_/g, " ").trim();
@@ -105,7 +106,7 @@ function go(page, anchor) {
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
   $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + page));
   if (location.hash !== "#" + page) history.replaceState(null, "", "#" + page);
-  const r = { products: openProducts, sales: renderSalesPage, events: openEvents, devices: renderDevicesPage, settings: openSettings, queue: renderQueuePage, print: openPrint, live: () => { $("#sheetList").dataset.key = ""; renderSheet(); } }[page];
+  const r = { products: openProducts, designs: openDesigns, sales: renderSalesPage, events: openEvents, devices: renderDevicesPage, settings: openSettings, queue: renderQueuePage, print: openPrint, live: () => { $("#sheetList").dataset.key = ""; renderSheet(); } }[page];
   if (r) Promise.resolve(r()).then(() => {
     if (anchor) { const el = $("#" + anchor); el?.scrollIntoView({ behavior: "smooth", block: "center" }); el?.classList.add("flash"); setTimeout(() => el?.classList.remove("flash"), 1500); }
   }).catch((e) => toast(e.message));
@@ -139,16 +140,19 @@ const STATUS_LABEL = { received: "Received", processing: "Making…", ready: "Wa
 const LOOK_NAME = { none: "Natural", vivid: "Vivid", warm: "Warm", cool: "Cool", indoor: "Indoor", outdoor: "Outdoor", soft: "Soft", bw: "B&W", sepia: "Sepia" };
 function cardHTML(p) {
   const busy = p.status === "received" || p.status === "processing" || !p.thumb_path;
-  const copies = S.copies[p.id] || 1;
+  const copies = copiesOf(p.id);
   const img = busy ? '<div class="spinner"></div>' : `<img loading="lazy" src="/media/thumb/${p.id}?v=${p._v || 0}" alt="">`;
   const canPrint = !!p.processed_path && p.status !== "rejected";
   const rejectBtn = p.status === "rejected"
     ? `<button class="soft" data-act="restore" title="Bring back">Undo</button>`
     : `<button class="danger" data-act="reject" title="Do not print">✕</button>`;
-  const look = p.adjust ? `<span class="look-dot" title="This photo has its own colour">🎨 ${esc(LOOK_NAME[p.adjust.preset] || "Custom")}</span>` : "";
+  const look = (p.adjust ? `<span title="This photo has its own colour">🎨 ${esc(LOOK_NAME[p.adjust.preset] || "Custom")}</span>` : "")
+    + (p.design ? `<span title="This photo has its own design">🖼 ${esc(p.design === "none" ? "No design" : (DZ.cat ? designName(p.design) : "Design"))}</span>` : "");
+  const who = String(p.source || "").startsWith("customer:") ? `<span class="cust-tag" title="Sent by a customer${p.wanted ? `, wants ${p.wanted}` : ""}">👤 ${esc(p.name || srcName(p.source).name)}${p.wanted > 1 ? ` ×${p.wanted}` : ""}</span>` : "";
+  const tags = look || who ? `<span class="look-dot">${who}${look}</span>` : "";
   return `
     <div class="img" data-act="view">${img}<span class="badge ${p.status}">${STATUS_LABEL[p.status] || p.status}</span>
-      ${p.prints ? `<span class="prints">×${p.prints} printed</span>` : ""}${look}
+      ${p.prints ? `<span class="prints">×${p.prints} printed</span>` : ""}${tags}
       <button class="sel" data-act="sel" title="Select (Space)">✓</button></div>
     <div class="meta"><span class="src"><b>#${p.id}</b> ${esc(srcName(p.source).name)}</span><span title="${clock(p.created)}">${ago(p.created)}</span></div>
     ${p.error ? `<div class="err">${esc(p.error)}</div>` : ""}
@@ -214,7 +218,7 @@ $("#grid").addEventListener("click", async (e) => {
   const act = t.dataset.act;
   try {
     if (act === "plus" || act === "minus") {
-      S.copies[id] = Math.max(1, Math.min(50, (S.copies[id] || 1) + (act === "plus" ? 1 : -1)));
+      S.copies[id] = Math.max(1, Math.min(50, copiesOf(id) + (act === "plus" ? 1 : -1)));
       $(".stepper span", card).textContent = S.copies[id];
     } else if (act === "sel") { e.stopPropagation(); toggleSel(id, e.shiftKey); }
     else if (act === "print") await printPhoto(id);
@@ -230,7 +234,7 @@ $("#grid").addEventListener("click", async (e) => {
 });
 
 async function printPhoto(id, copies) {
-  copies = copies || S.copies[id] || 1;
+  copies = copies || copiesOf(id);
   await api(`/api/photos/${id}/print`, { json: { copies } });
   followProduct(S.photos.get(id)?.product);
   toast(`Photo #${id} added to the sheet (${copies}×)`, "info");
@@ -286,6 +290,7 @@ $("#bulkbar").addEventListener("click", (e) => {
   else if (a === "print") bulk("print", { copies: S.bulkCopies });
   else if (a === "reject") bulk("reject");
   else if (a === "look") openEditor({ ids: [...S.sel] });
+  else if (a === "design") openEditor({ ids: [...S.sel], tab: "design" });
   else if (a === "clear") { S.sel.clear(); renderSel(); }
 });
 $("#bulkProduct").onchange = (e) => { if (e.target.value) bulk("product", { product: e.target.value }); e.target.value = ""; };
@@ -436,7 +441,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === "+" || k === "=" || k === "-") {
     const d = k === "-" ? -1 : 1;
     if (S.sel.size) { S.bulkCopies = Math.max(1, Math.min(50, S.bulkCopies + d)); renderSel(); }
-    else if (target != null) { S.copies[target] = Math.max(1, Math.min(50, (S.copies[target] || 1) + d)); const c = S.cards.get(target); if (c) $(".stepper span", c).textContent = S.copies[target]; }
+    else if (target != null) { S.copies[target] = Math.max(1, Math.min(50, copiesOf(target) + d)); const c = S.cards.get(target); if (c) $(".stepper span", c).textContent = S.copies[target]; }
   }
   else done = false;
   if (done) e.preventDefault();
@@ -563,14 +568,17 @@ function editorPhoto() {
   const pick = ED.ids.length ? ED.ids.map((id) => S.photos.get(id)) : [...S.photos.values()].filter((p) => ED.scope ? ["ready", "error", "queued"].includes(p.status) : true);
   return pick.filter((p) => p && p.orig_path).sort((a, b) => b.id - a.id)[0] || [...S.photos.values()].filter((p) => p.orig_path).sort((a, b) => b.id - a.id)[0] || null;
 }
-function openEditor({ p = null, ids = [], scope = null, mode = null } = {}) {
+function openEditor({ p = null, ids = [], scope = null, mode = null, tab = "look" } = {}) {
   ED.mode = mode || (p ? "photo" : "bulk"); ED.p = p; ED.ids = ids; ED.scope = scope;
+  ED.lookDirty = false; ED.designDirty = false; ED.nameDirty = false;
+  ED.design = p ? (p.design || "") : undefined; ED.texts = p ? { ...(p.texts || {}) } : {}; ED.name = p ? (p.name || "") : "";
   ED.look = ED.mode === "photo" && p.adjust ? { ...NEUTRAL, ...p.adjust } : defaultLook();
-  ED.copies = (p && S.copies[p.id]) || S.bulkCopies || 1; ED.cropDirty = false; ED.crop = undefined; C.p = null;
+  ED.copies = (p && copiesOf(p.id)) || S.bulkCopies || 1; ED.cropDirty = false; ED.crop = undefined; C.p = null;
   const n = ids.length;
   $("#edTitleBar").textContent = ED.mode === "photo" ? `Edit photo #${p.id}` : ED.mode === "default" ? "Default look for new photos"
     : scope ? "Colour for all photos not printed yet" : `Colour for ${n} photo${n === 1 ? "" : "s"}`;
-  $("#edTabs").hidden = ED.mode !== "photo";
+  $("#edTabs").hidden = ED.mode === "default";
+  $('#edTabs [data-tab="crop"]').hidden = ED.mode !== "photo";
   $("#edDefaultWrap").hidden = ED.mode === "default";
   $("#edDefault").checked = false;
   $("#edCopiesWrap").hidden = ED.mode === "default";
@@ -579,9 +587,9 @@ function openEditor({ p = null, ids = [], scope = null, mode = null } = {}) {
   $("#edSave").textContent = ED.mode === "default" ? "Save default look" : "Save";
   $("#lookEvent").hidden = ED.mode === "default";
   $("#edCopies").textContent = ED.copies;
-  edTab("look");
   const ph = editorPhoto();
   ED.preview = ph;
+  edTab(ED.mode === "default" ? "look" : tab);
   $("#filters").innerHTML = Object.keys(LOOK_NAME).map((k) => `<button data-preset="${k}">${ph ? `<img loading="lazy" src="/api/photos/${ph.id}/look.jpg?size=170&adj=${encodeURIComponent(JSON.stringify({ ...NEUTRAL, preset: k }))}" alt="">` : "<img alt=''>"}${LOOK_NAME[k]}</button>`).join("");
   fillLook();
   $("#photoEditor").classList.add("open");
@@ -592,13 +600,20 @@ function fillLook() {
   $$("#filters button").forEach((b) => b.classList.toggle("on", b.dataset.preset === ED.look.preset));
   lookPreview();
 }
+// the photo editor preview shows colour and design together
+function lookURL(ph, look, size) {
+  let u = `/api/photos/${ph.id}/look.jpg?size=${size}&adj=${encodeURIComponent(JSON.stringify(look))}`;
+  if (ED.mode !== "default" && (ED.mode === "photo" || ED.designDirty)) u += `&design=${encodeURIComponent(ED.design ?? "")}&texts=${encodeURIComponent(JSON.stringify(ED.texts || {}))}`;
+  if (ED.mode === "photo" || ED.nameDirty) u += `&name=${encodeURIComponent(ED.name || "")}`;
+  return u;
+}
 function lookPreview(neutral = false) {
   clearTimeout(ED.timer);
   const ph = ED.preview; const img = $("#lookImg");
   if (!ph) { img.removeAttribute("src"); img.alt = "No photo yet to preview: the look is saved for the next photos."; return; }
   ED.timer = setTimeout(() => {
     $("#lookSpin").hidden = false;
-    const src = `/api/photos/${ph.id}/look.jpg?size=760&adj=${encodeURIComponent(JSON.stringify(neutral ? NEUTRAL : ED.look))}`;
+    const src = lookURL(ph, neutral ? NEUTRAL : ED.look, 760);
     const pre = new Image();
     pre.onload = pre.onerror = () => { $("#lookSpin").hidden = true; img.src = src; };
     pre.src = src;
@@ -607,13 +622,15 @@ function lookPreview(neutral = false) {
 $("#photoEditor").addEventListener("input", (e) => {
   const id = e.target.id || "";
   if (id.startsWith("l_") && id !== "l_auto") {
-    const k = id.slice(2); ED.look[k] = +e.target.value;
+    const k = id.slice(2); ED.look[k] = +e.target.value; ED.lookDirty = true;
     $("b", e.target.parentElement).textContent = k === "warmth" ? String(ED.look[k]) : `${Math.round(ED.look[k] * 100)}%`;
     lookPreview();
-  } else if (id === "l_auto") { ED.look.auto = e.target.checked; lookPreview(); }
+  } else if (id === "l_auto") { ED.look.auto = e.target.checked; ED.lookDirty = true; lookPreview(); }
+  else if (id === "ed_name") { ED.name = e.target.value; ED.nameDirty = true; desPreview(); }
+  else if (e.target.dataset.edText) { ED.texts[e.target.dataset.edText] = e.target.value; ED.designDirty = true; desPreview(); }
 });
-$("#filters").onclick = (e) => { const b = e.target.closest("[data-preset]"); if (b) { ED.look.preset = b.dataset.preset; fillLook(); } };
-$("#lookReset").onclick = () => { ED.look = { ...NEUTRAL }; fillLook(); };
+$("#filters").onclick = (e) => { const b = e.target.closest("[data-preset]"); if (b) { ED.look.preset = b.dataset.preset; ED.lookDirty = true; fillLook(); } };
+$("#lookReset").onclick = () => { ED.look = { ...NEUTRAL }; ED.lookDirty = true; fillLook(); };
 $("#lookEvent").onclick = () => saveEditor(false, true);
 (() => {
   const b = $("#compareBtn");
@@ -624,8 +641,51 @@ $("#edTabs").onclick = (e) => { const b = e.target.closest("[data-tab]"); if (b)
 function edTab(t) {
   ED.tab = t;
   $$("#edTabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-  $("#edLook").hidden = t !== "look"; $("#edCrop").hidden = t !== "crop";
-  if (t === "crop" && ED.p && C.p !== ED.p) openCrop(ED.p);
+  $("#edLook").hidden = t !== "look"; $("#edCrop").hidden = t !== "crop"; $("#edDesign").hidden = t !== "design";
+  if (t === "crop" && ED.p && C.p !== ED.p) loadDesigns().then(() => openCrop(ED.p)).catch(() => openCrop(ED.p));
+  if (t === "crop" && ED.p && ED.designDirty) toast("Save the new design first: the crop follows the design's photo window.", "info");
+  if (t === "design") renderEdDesign();
+  if (t === "look") lookPreview();
+}
+async function renderEdDesign() {
+  await loadDesigns();
+  const ph = ED.preview, prodId = ph?.product || S.settings?.config?.active_product, prod = products()[prodId] || {};
+  const ratio = prod.size_in ? prod.size_in[0] / prod.size_in[1] : 1;
+  const opt = (id, label, img) => `<button data-des="${esc(id)}" class="${(ED.design ?? null) === id ? "on" : ""}"><span class="ed-dimg" style="aspect-ratio:${ratio}">${img}</span><span>${esc(label)}</span></button>`;
+  const defImg = prod.design ? `<img loading="lazy" src="${thumbURL(prod.design, prodId, 200)}" alt="">` : "<i>Photo only</i>";
+  $("#edDesigns").innerHTML = (ED.mode === "bulk" ? `<p class="muted small ed-dhint">${ED.designDirty ? "" : "Each photo keeps its own design until you pick one here."}</p>` : "")
+    + opt("", `Size default: ${prod.design ? designName(prod.design) : "none"}`, defImg) + opt("none", "No design", "<i>Photo only</i>")
+    + DZ.cat.designs.map((d) => opt(d.id, d.name, `<img loading="lazy" src="${thumbURL(d.id, prodId, 200)}" alt="">`)).join("");
+  renderEdFields(); desPreview(0);
+}
+function renderEdFields() {
+  const ph = ED.preview, prod = products()[ph?.product] || {};
+  const did = ED.design === undefined ? null : (ED.design || prod.design || "");
+  const d = did && did !== "none" ? designById(did) : null;
+  const texts = (d?.texts || []).filter((t) => t.editable !== false);
+  $("#edFields").innerHTML = (ED.mode === "photo" || d?.texts.some((t) => t.content.includes("{name}"))
+    ? `<label class="field"><span>Name <i>printed where a design has {name}</i></span><input id="ed_name" value="${esc(ED.name || "")}" placeholder="${ED.mode === "bulk" ? "Leave empty to keep each photo's name" : "e.g. Kaviya"}"></label>` : "")
+    + texts.filter((t) => t.content.trim() !== "{name}").map((t) => `<label class="field"><span>${esc(t.label)}</span><input data-ed-text="${esc(t.id)}" value="${esc(ED.texts[t.id] || "")}" placeholder="${esc(t.content.replace(/[*]/g, "") || t.placeholder)}"></label>`).join("")
+    + (d ? `<button class="link" data-goto="designs">Change the design itself on the Designs page →</button>` : "");
+}
+$("#edDesigns").onclick = (e) => {
+  const b = e.target.closest("[data-des]"); if (!b) return;
+  ED.design = b.dataset.des; ED.designDirty = true;
+  $$("#edDesigns [data-des]").forEach((x) => x.classList.toggle("on", x === b));
+  $(".ed-dhint")?.remove();
+  renderEdFields(); desPreview(0);
+};
+function desPreview(delay = 250) {
+  if ($("#edDesign").hidden) return;
+  clearTimeout(ED.dtimer);
+  const ph = ED.preview, img = $("#desImg"); if (!ph) return;
+  ED.dtimer = setTimeout(() => {
+    $("#desSpin").hidden = false;
+    const src = lookURL(ph, ED.mode === "photo" || ED.lookDirty ? ED.look : (ph.adjust ? { ...NEUTRAL, ...ph.adjust } : defaultLook()), 760);
+    const pre = new Image();
+    pre.onload = pre.onerror = () => { $("#desSpin").hidden = true; img.src = src; };
+    pre.src = src;
+  }, delay);
 }
 $("#photoEditor").addEventListener("click", (e) => {
   const b = e.target.closest("[data-ed]"); if (!b) return;
@@ -641,12 +701,15 @@ async function saveEditor(print, useDefault = false) {
       return;
     }
     const body = { adjust: look, make_default: !useDefault && $("#edDefault").checked, print_copies: print ? ED.copies : 0 };
+    if (!useDefault && !ED.lookDirty) { body.keep_look = true; body.make_default = false; }  // only the design changed
+    if (ED.mode === "photo" || ED.designDirty) { if (ED.design !== undefined) body.design = ED.design; body.texts = ED.texts; }
+    if (ED.mode === "photo" || (ED.nameDirty && ED.name.trim())) body.name = ED.name.trim();
     if (ED.mode === "photo") { body.ids = [ED.p.id]; if (ED.cropDirty) body.crop = ED.crop; S.copies[ED.p.id] = ED.copies; }
     else if (ED.scope) body.scope = ED.scope; else body.ids = ED.ids;
     const r = await api("/api/photos/adjust", { json: body });
     if (print) followProduct(S.photos.get((body.ids || [])[0])?.product);
     $("#photoEditor").classList.remove("open");
-    toast(`${useDefault ? "Default look" : "New look"} for ${r.count} photo(s)${print ? ", adding to the sheet" : ""}`, "info");
+    toast(`${useDefault ? "Default look" : ED.designDirty && !ED.lookDirty ? "New design" : "Saved"} for ${r.count} photo(s)${print ? ", adding to the sheet" : ""}`, "info");
     if (ED.mode === "bulk") { S.sel.clear(); renderSel(); }
   } catch (err) { toast(err.message); }
 }
@@ -657,7 +720,9 @@ const C = { p: null, cx: 0.5, cy: 0.5, z: 1, aspect: 1 };
 function cropAspectFor(imgW, imgH) {
   const prod = products()[C.p.product] || activeProduct(); if (!prod) return 1;
   let [pw, ph] = prod.size_in;
-  if (prod.match_orientation && pw !== ph && (imgW > imgH) !== (pw > ph) && (!prod.template || prod.template_landscape)) [pw, ph] = [ph, pw];
+  const did = C.p.design || prod.design, dz = did && did !== "none" ? designById(did) : null;
+  if (prod.match_orientation && pw !== ph && (imgW > imgH) !== (pw > ph) && (dz || !prod.template || prod.template_landscape)) [pw, ph] = [ph, pw];
+  if (dz) { const [, , bw, bh] = dz.photo.box; return (Math.min(bw, 1) * pw) / (Math.min(bh, 1) * ph); }  // the design's photo window
   const b = +prod.border_in || 0;
   const [, , aw, ah] = prod.photo_area || [0, 0, 1, 1];
   return ((pw - 2 * b) * aw) / ((ph - 2 * b) * ah);
@@ -1017,6 +1082,7 @@ function renderDevicesPage() {
   $("#ftpUsers").innerHTML = Object.entries(users).map(([u, pw]) => ftpRow(u, pw)).join("") || ftpRow("", "");
   $("#hotFolders").innerHTML = st.hot_folders.map((f) => `<div class="kv"><span>Folder</span><code>${esc(f)}</code></div>`).join("") || '<p class="muted">No hot folder set.</p>';
   renderDevices(st.devices);
+  renderCustomerPanel();
 }
 const ftpRow = (u, pw) => `<div class="field-row ftp-row"><label class="field"><span>Login</span><input class="fu" value="${esc(u)}" maxlength="24"></label>
   <label class="field"><span>Password</span><input class="fp" value="${esc(pw)}"></label><button class="ghost" data-rm title="Remove">✕</button></div>`;
@@ -1077,6 +1143,7 @@ async function openPrint() {
   $$("#pr_mode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === c.mode));
   set("pr_copies", c.copies); set("pr_timer", !!c.batch_timer); set("pr_full", !!c.auto_print_full); set("pr_wait", c.batch_wait_sec); set("pr_check", c.check_status);
   set("pr_paper", c.paper || "auto"); set("pr_scale", c.scale); set("pr_sheet_copies", c.sheet_copies || 1); set("pr_mirror", c.mirror);
+  fillGapLogo(c);
   $("#pr_error").textContent = "";
   PR.opts = clone(c.printer_options || {});
   let pr = { printers: [], default: "", backend: "folder" };
@@ -1166,12 +1233,392 @@ async function savePrint(quiet = false) {
     mode: $("#pr_mode button.on")?.dataset.mode || "auto", copies: Math.max(1, parseInt(v("pr_copies")) || 1),
     batch_timer: c("pr_timer"), auto_print_full: c("pr_full"), batch_wait_sec: Math.max(3, parseFloat(v("pr_wait")) || 15), check_status: c("pr_check"),
     paper: v("pr_paper"), scale: v("pr_scale"), sheet_copies: Math.max(1, Math.min(20, parseInt(v("pr_sheet_copies")) || 1)), mirror: c("pr_mirror"),
-    printers: used, printer_options: PR.opts,
+    printers: used, printer_options: PR.opts, gap_logo: readGapLogo(),
   } };
   try { S.settings = await api("/api/settings", { json: changes }); $("#pr_error").textContent = ""; await refreshState(); if (!quiet) toast("Print settings saved", "info"); return true; }
   catch (err) { $("#pr_error").textContent = err.message; return false; }
 }
 $("#pr_save").onclick = () => savePrint();
+
+/* ======================= Designs ======================= */
+const DZ = { cat: null, size: "", filter: "all", ver: 1 };
+const fontFam = (id) => `dmf-${String(id).replace(/[^a-z0-9]/gi, "_")}`;
+async function loadDesigns(force = false) {
+  if (DZ.cat && !force) return DZ.cat;
+  DZ.cat = await api("/api/designs"); DZ.ver++;
+  let st = $("#dzFontCss"); if (!st) { st = document.createElement("style"); st.id = "dzFontCss"; document.head.appendChild(st); }
+  st.textContent = DZ.cat.fonts.map((f) => `@font-face{font-family:"${fontFam(f.id)}";src:url("/api/fonts/${encodeURIComponent(f.id)}");font-display:swap}`).join("\n");
+  return DZ.cat;
+}
+const designById = (id) => DZ.cat?.designs.find((d) => d.id === id);
+const designName = (id) => (!id || id === "none" ? "No design" : designById(id)?.name || id);
+const thumbURL = (id, prod, px = 360) => `/api/designs/${encodeURIComponent(id)}/thumb.jpg?product=${encodeURIComponent(prod || "")}&px=${px}&k=${DZ.ver}`;
+const pieceRatio = (pid) => { const p = products()[pid]; return p ? p.size_in[0] / p.size_in[1] : 1; };
+
+async function openDesigns() {
+  S.settings = await api("/api/settings");
+  await loadDesigns(true);
+  const prods = products();
+  if (!DZ.size || !prods[DZ.size]) DZ.size = S.settings.config.active_product;
+  $("#dzSize").innerHTML = Object.entries(prods).map(([k, v]) => `<option value="${esc(k)}" ${k === DZ.size ? "selected" : ""}>${esc(v.label)}</option>`).join("");
+  renderDesignUses(); renderDesignGrid(); renderFonts();
+}
+function designOptions(sel, { none = "No design" } = {}) {
+  return `<option value="" ${!sel ? "selected" : ""}>${esc(none)}</option>` + DZ.cat.designs.map((d) => `<option value="${esc(d.id)}" ${d.id === sel ? "selected" : ""}>${esc(d.name)}${d.builtin ? "" : " (mine)"}</option>`).join("");
+}
+function renderDesignUses() {
+  $("#dzUses").innerHTML = Object.entries(products()).map(([k, v]) => `<div class="dz-use" data-p="${esc(k)}">
+    <div class="dz-use-img" style="aspect-ratio:${pieceRatio(k)}">${v.design ? `<img src="${thumbURL(v.design, k, 160)}" alt="">` : "<span>Photo only</span>"}</div>
+    <div class="dz-use-txt"><b>${esc(v.label)}</b><select data-use="${esc(k)}">${designOptions(v.design || "")}</select></div></div>`).join("");
+}
+$("#dzUses").onchange = async (e) => {
+  const sel = e.target.closest("[data-use]"); if (!sel) return;
+  await useDesign(sel.dataset.use, sel.value);
+};
+async function useDesign(prod, did) {
+  try {
+    const r = await api("/api/designs/apply", { json: { product: prod, design: did } });
+    S.settings = await api("/api/settings");
+    toast(`${products()[prod]?.label}: ${did ? designName(did) : "no design"}${r.updated ? ` · ${r.updated} waiting photo(s) updated` : ""}`, "info");
+    renderDesignUses(); renderDesignGrid();
+  } catch (err) { toast(err.message); }
+}
+function renderDesignGrid() {
+  const f = DZ.filter, prods = products();
+  const list = DZ.cat.designs.filter((d) => f === "all" || (f === "mine" ? !d.builtin : (d.tags || []).includes(f)));
+  const usedBy = (id) => Object.entries(prods).filter(([, v]) => v.design === id).map(([, v]) => shortSize(v));
+  const cur = prods[DZ.size];
+  $("#dzGrid").innerHTML = list.map((d) => {
+    const used = usedBy(d.id);
+    return `<div class="dz-card" data-id="${esc(d.id)}">
+      <div class="dz-img" style="aspect-ratio:${pieceRatio(DZ.size)}"><img loading="lazy" src="${thumbURL(d.id, DZ.size)}" alt="">${used.length ? `<span class="dz-used">✓ ${esc(used.join(", "))}</span>` : ""}</div>
+      <div class="dz-meta"><b>${esc(d.name)}</b><span class="muted small">${d.builtin ? "Bundled" : "Mine"}${d.texts.length ? ` · ${d.texts.length} text${d.texts.length > 1 ? "s" : ""}` : ""}</span></div>
+      <div class="dz-btns"><button class="soft" data-dz="use" ${cur?.design === d.id ? "disabled" : ""}>Use for ${esc(shortSize(cur))}</button><button class="ghost" data-dz="edit" title="Edit">✎ Edit</button></div></div>`;
+  }).join("") || '<p class="muted">No designs here yet. Press <b>+ New design</b> or <b>Upload PNG frame</b>.</p>';
+}
+$("#dzGrid").onclick = (e) => {
+  const b = e.target.closest("[data-dz]"); if (!b) return;
+  const id = b.closest(".dz-card").dataset.id;
+  if (b.dataset.dz === "use") useDesign(DZ.size, id); else openDesignEditor(id);
+};
+$("#dzSize").onchange = (e) => { DZ.size = e.target.value; renderDesignGrid(); };
+$("#dzFilter").onclick = (e) => { const b = e.target.closest("[data-f]"); if (!b) return; DZ.filter = b.dataset.f; $$("#dzFilter button").forEach((x) => x.classList.toggle("on", x === b)); renderDesignGrid(); };
+function renderFonts() {
+  $("#dzFonts").innerHTML = DZ.cat.fonts.map((f) => `<div class="font-item"><span class="font-sample" style="font-family:'${fontFam(f.id)}'">Kaviya &amp; Ravi</span>
+    <span class="muted small">${esc(f.name)}${f.builtin ? "" : " · mine"}</span>${f.builtin ? "" : `<button class="ghost" data-font-rm="${esc(f.id)}" title="Remove">✕</button>`}</div>`).join("");
+}
+$("#dzFonts").onclick = async (e) => {
+  const b = e.target.closest("[data-font-rm]"); if (!b || !confirm("Remove this font? Designs that use it fall back to a standard font.")) return;
+  try { await api(`/api/fonts/${encodeURIComponent(b.dataset.fontRm)}`, { method: "DELETE" }); await loadDesigns(true); renderFonts(); } catch (err) { toast(err.message); }
+};
+async function upload(url, file, extra = {}) {
+  const fd = new FormData(); fd.append("file", file);
+  for (const [k, v] of Object.entries(extra)) fd.append(k, v);
+  return api(url, { method: "POST", body: fd });
+}
+$("#dzFontFile").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try { const r = await upload("/api/fonts", f); await loadDesigns(true); renderFonts(); toast(`Font added: ${r.id}. Choose it in a design's Words.`, "info"); } catch (err) { toast(err.message); }
+};
+$("#dzFrameFile").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try {
+    const d = await upload("/api/designs/frame", f, { name: f.name.replace(/\.[^.]+$/, "") });
+    await loadDesigns(true); renderDesignGrid();
+    toast("Frame added. The see-through part is where the photo goes.", "info");
+    openDesignEditor(d.id);
+  } catch (err) { toast(err.message); }
+};
+$("#dzNew").onclick = async () => {
+  await loadDesigns();
+  const base = clone(designById("classic-white") || DZ.cat.designs[0]);
+  Object.assign(base, { id: "", name: "My design", builtin: false, tags: [] });
+  openDesignEditor(null, base);
+};
+
+/* ---- design editor ---- */
+const DE = { d: null, builtin: false, id: null, tab: "basics", timer: 0, seq: 0, url: "" };
+const DECOR_LABEL = { doodles: "Doodles around the photo", confetti: "Confetti dots & hearts", heart: "Heart", sparkle: "Sparkle", wave: "Wave band",
+  cloud: "Cloud", rainbow: "Rainbow", swirl: "Swirl line with heart", line: "Underline swash", rect: "Box / border line", image: "Picture / sticker" };
+const DECOR_NEW = {
+  doodles: { set: "love", color: "#222222", size: 0.09, density: 0.9, width: 0.0065 },
+  confetti: { colors: ["#f2c14e", "#e0573f"], size: 0.025, density: 0.7, hearts: true, area: "margin" },
+  heart: { x: 0.85, y: 0.88, size: 0.1, color: "#e3171e", outline: false, rotate: 0 },
+  sparkle: { x: 0.12, y: 0.1, size: 0.06, color: "#f9c31b" },
+  wave: { top: 0.76, amp: 0.035, color: "#d9a07e", opacity: 0.88, line: true, color2: "#ffffff" },
+  cloud: { x: 0.5, y: 0.86, w: 0.5, h: 0.16, color: "#ffffff", opacity: 0.96 },
+  rainbow: { x: 0.82, y: 0.9, size: 0.1 },
+  swirl: { x: 0.14, y: 0.9, size: 0.09, color: "#f2c14e", width: 0.007, end: 0.95 },
+  line: { x: 0.35, y: 0.93, w: 0.3, color: "#222222", width: 0.006 },
+  rect: { box: [0.04, 0.03, 0.92, 0.94], color: "#c9a45c", outline: true, width: 0.006, radius: 0, opacity: 1 },
+  image: { asset: "b:mark.png", x: 0.85, y: 0.88, w: 0.18, rotate: 0, opacity: 1 },
+};
+const XY = [["x", "Across", 0, 1], ["y", "Down", 0, 1]];
+const DECOR_FIELDS = {
+  doodles: [["set", "select", "Pictures", [["love", "Love (hearts, letters, keys)"], ["stars", "Stars"], ["flowers", "Flowers"]]], ["color", "color", "Colour"], ["size", "range", "Size", 0.04, 0.2, 0.005], ["density", "range", "How many", 0.3, 2, 0.05], ["width", "range", "Line width", 0.002, 0.02, 0.0005]],
+  confetti: [["colors", "colors", "Colours"], ["size", "range", "Size", 0.01, 0.06, 0.001], ["density", "range", "How many", 0.2, 2, 0.05], ["hearts", "check", "Some hearts"], ["area", "select", "Where", [["margin", "Around the photo only"], ["all", "Everywhere"]]]],
+  heart: [...XY, ["size", "range", "Size", 0.03, 0.5, 0.005], ["color", "color", "Colour"], ["outline", "check", "Outline only"], ["rotate", "range", "Turn", -45, 45, 1, 1, "°"]],
+  sparkle: [...XY, ["size", "range", "Size", 0.02, 0.2, 0.005], ["color", "color", "Colour"]],
+  wave: [["top", "range", "Height", 0.4, 0.95, 0.01], ["amp", "range", "Wave", 0, 0.1, 0.002], ["color", "color", "Colour"], ["opacity", "range", "Strength", 0.2, 1, 0.02], ["line", "check", "Thin line on top"], ["color2", "color", "Line colour"]],
+  cloud: [...XY, ["w", "range", "Width", 0.2, 1, 0.01], ["h", "range", "Height", 0.08, 0.4, 0.01], ["color", "color", "Colour"], ["opacity", "range", "Strength", 0.3, 1, 0.02]],
+  rainbow: [...XY, ["size", "range", "Size", 0.04, 0.3, 0.005]],
+  swirl: [["x", "range", "Heart across", 0, 0.9, 0.01], ["y", "range", "Down", 0.5, 1, 0.01], ["size", "range", "Size", 0.04, 0.2, 0.005], ["color", "color", "Colour"], ["width", "range", "Line width", 0.002, 0.02, 0.0005], ["end", "range", "Ends at", 0.4, 1, 0.01]],
+  line: [...XY, ["w", "range", "Length", 0.05, 1, 0.01], ["color", "color", "Colour"], ["width", "range", "Line width", 0.002, 0.02, 0.0005]],
+  rect: [["box", "box", "Position"], ["color", "color", "Colour"], ["outline", "check", "Outline only"], ["width", "range", "Line width", 0.002, 0.03, 0.0005], ["radius", "range", "Round corners", 0, 0.2, 0.005], ["opacity", "range", "Strength", 0.1, 1, 0.02]],
+  image: [["asset", "asset", "Picture"], ...XY, ["w", "range", "Width", 0.05, 1, 0.01], ["rotate", "range", "Turn", -45, 45, 1, 1, "°"], ["opacity", "range", "Strength", 0.1, 1, 0.02]],
+};
+function dget(path) { return path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), DE.d); }
+function dset(path, v) {
+  const ks = path.split("."); let o = DE.d;
+  for (const k of ks.slice(0, -1)) o = o[k];
+  o[ks[ks.length - 1]] = v;
+}
+const pctTxt = (v, scale, unit) => scale === 1 ? `${Math.round(v * 1000) / 1000}${unit || ""}` : `${Math.round(v * scale)}${unit ?? "%"}`;
+function fRange(label, path, min, max, step, scale = 100, unit) {
+  const v = +(dget(path) ?? min);
+  return `<label class="slider"><span>${esc(label)}</span><input type="range" data-k="${path}" data-num min="${min}" max="${max}" step="${step}" value="${v}" data-scale="${scale}" data-unit="${unit ?? ""}"><b>${pctTxt(v, scale, unit)}</b></label>`;
+}
+const fColor = (label, path) => `<label class="de-color"><span>${esc(label)}</span><input type="color" data-k="${path}" value="${esc(dget(path) || "#000000")}"></label>`;
+const fCheck = (label, path) => `<label class="de-check"><input type="checkbox" data-k="${path}" ${dget(path) ? "checked" : ""}> ${esc(label)}</label>`;
+const fText = (label, path, ph = "", hint = "") => `<label class="field"><span>${esc(label)}${hint ? ` <i>${hint}</i>` : ""}</span><input data-k="${path}" value="${esc(dget(path) ?? "")}" placeholder="${esc(ph)}"></label>`;
+const fSelect = (label, path, opts) => `<label class="field"><span>${esc(label)}</span><select data-k="${path}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(dget(path) ?? "") === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+function fFont(label, path, allowNone = false) {
+  const cur = dget(path) || "";
+  return `<label class="field"><span>${esc(label)}</span><select data-k="${path}" class="font-sel" style="font-family:'${fontFam(cur)}'">${allowNone ? `<option value="" ${!cur ? "selected" : ""}>Same as the main font</option>` : ""}${DZ.cat.fonts.map((f) => `<option value="${esc(f.id)}" style="font-family:'${fontFam(f.id)}'" ${f.id === cur ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>`;
+}
+function fAsset(label, path, none = "") {
+  const cur = dget(path) || "";
+  return `<div class="field"><span>${esc(label)}</span><div class="de-asset">${cur ? `<img src="/api/designs/asset?ref=${encodeURIComponent(cur)}" alt="">` : ""}
+    <select data-k="${path}">${none ? `<option value="">${esc(none)}</option>` : ""}${DZ.cat.assets.map((a) => `<option value="${esc(a.ref)}" ${a.ref === cur ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>
+    <span class="file-btn soft">Upload<input type="file" accept="image/png,image/jpeg,image/webp" data-asset-for="${path}"></span></div></div>`;
+}
+function fBox(path, labels = ["From left", "From top", "Width", "Height"]) {
+  return [0, 1, 2, 3].map((i) => fRange(labels[i], `${path}.${i}`, i < 2 ? -0.2 : 0.02, i < 2 ? 1 : 1.2, 0.005)).join("");
+}
+function deBasics() {
+  const bg = DE.d.bg;
+  const kind = bg.texture ? bg.texture : bg.color2 ? "gradient" : "plain";
+  return fText("Name", "name") +
+    `<label class="field"><span>Background</span><select id="deBgKind"><option value="plain" ${kind === "plain" ? "selected" : ""}>One colour</option><option value="gradient" ${kind === "gradient" ? "selected" : ""}>Two colours (top → bottom)</option><option value="wood" ${kind === "wood" ? "selected" : ""}>Light wood</option><option value="paper" ${kind === "paper" ? "selected" : ""}>Paper</option></select></label>` +
+    `<div class="de-row">${fColor(kind === "wood" || kind === "paper" ? "Tint" : "Colour", "bg.color")}${kind === "gradient" ? fColor("Bottom colour", "bg.color2") : ""}</div>` +
+    fAsset("Background picture (optional)", "bg.image", "None") +
+    fAsset("Frame picture on top (PNG with a see-through window, optional)", "overlay", "None") +
+    fCheck("Customers can choose it on their phone", "customer") +
+    `<label class="field"><span>Tags <i>love, kids, name… (for the filter)</i></span><input id="deTags" value="${esc((DE.d.tags || []).join(", "))}"></label>`;
+}
+function dePhoto() {
+  return `<div class="row-btns"><span class="muted small">Quick:</span><button class="soft" data-box="0,0,1,1">Full photo</button><button class="soft" data-box="0.06,0.06,0.88,0.76">Polaroid</button><button class="soft" data-box="0.1,0.1,0.8,0.8">Even border</button><button class="soft" data-box="0.2,0.2,0.6,0.43">Small window</button></div>` +
+    fBox("photo.box") + fRange("Round corners", "photo.radius", 0, 0.3, 0.005) +
+    fSelect("Shape", "photo.shape", [["rect", "Rectangle"], ["circle", "Circle / oval"], ["heart", "Heart"]]) +
+    fRange("Border round the photo", "photo.border", 0, 0.08, 0.002) + `<div class="de-row">${fColor("Border colour", "photo.border_color")}${fCheck("Soft shadow", "photo.shadow")}</div>`;
+}
+function deTexts() {
+  return DE.d.texts.map((t, i) => `<details class="de-item" ${DE.open === "t" + i ? "open" : ""} data-open="t${i}"><summary><b>${esc(t.label || "Text " + (i + 1))}</b><span class="muted small">${esc(t.content || t.placeholder)}</span><span class="grow"></span><button class="ghost" data-rm-text="${i}" title="Remove">✕</button></summary>
+    ${fText("Words", `texts.${i}.content`, "", "{name} {event} {date} · *word* = accent style")}
+    <div class="de-row">${fText("Label (customers see it)", `texts.${i}.label`)}${fText("Example when empty", `texts.${i}.placeholder`)}</div>
+    ${fFont("Font", `texts.${i}.font`)}
+    <div class="de-row">${fColor("Colour", `texts.${i}.color`)}${fSelect("Align", `texts.${i}.align`, [["center", "Centre"], ["left", "Left"], ["right", "Right"]])}</div>
+    ${fRange("Size", `texts.${i}.size`, 0.02, 0.4, 0.005)}
+    ${fBox(`texts.${i}.box`, ["Area from left", "Area from top", "Area width", "Area height"])}
+    ${fRange("Letter spacing", `texts.${i}.tracking`, 0, 0.4, 0.01)}${fRange("Turn", `texts.${i}.rotate`, -30, 30, 1, 1, "°")}
+    <div class="de-row">${fCheck("CAPITALS", `texts.${i}.upper`)}${fCheck("Shadow", `texts.${i}.shadow`)}${fCheck("Can be changed per photo", `texts.${i}.editable`)}</div>
+    <div class="de-sub">Accent (words between *stars*)</div>
+    ${fFont("Accent font", `texts.${i}.accent_font`, true)}<div class="de-row">${fColor("Accent colour", `texts.${i}.accent_color`)}</div>${fRange("Accent size", `texts.${i}.accent_scale`, 0.5, 2, 0.05, 100)}
+  </details>`).join("") + `<button class="soft" id="deAddText">+ Add words</button>`;
+}
+function deDecor() {
+  return DE.d.decor.map((it, i) => `<details class="de-item" ${DE.open === "d" + i ? "open" : ""} data-open="d${i}"><summary><b>${esc(DECOR_LABEL[it.type] || it.type)}</b><span class="grow"></span><button class="ghost" data-rm-decor="${i}" title="Remove">✕</button></summary>
+    ${(DECOR_FIELDS[it.type] || []).map(([k, kind, label, a, b, c, scale, unit]) => {
+      const p = `decor.${i}.${k}`;
+      if (dget(p) === undefined && DECOR_NEW[it.type]?.[k] !== undefined) dset(p, clone(DECOR_NEW[it.type][k]));
+      if (kind === "range") return fRange(label, p, a, b, c, scale ?? (b <= 1 ? 100 : 1), unit);
+      if (kind === "color") return fColor(label, p);
+      if (kind === "check") return fCheck(label, p);
+      if (kind === "select") return fSelect(label, p, a);
+      if (kind === "asset") return fAsset(label, p);
+      if (kind === "box") return fBox(p);
+      if (kind === "colors") return `<div class="de-row">${(dget(p) || []).map((_, j) => fColor(j ? "" : label, `${p}.${j}`)).join("")}<button class="ghost" data-color-add="${p}" title="Add a colour">+</button>${(dget(p) || []).length > 1 ? `<button class="ghost" data-color-rm="${p}" title="Remove a colour">−</button>` : ""}</div>`;
+      return "";
+    }).join("")}</details>`).join("") +
+    `<div class="row-btns"><select id="deAddDecor"><option value="">+ Add a decoration…</option>${Object.entries(DECOR_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>`;
+}
+function deRender(which) {
+  const panes = { basics: deBasics, photo: dePhoto, texts: deTexts, decor: deDecor };
+  for (const k of which ? [which] : Object.keys(panes)) $("#de_" + k).innerHTML = panes[k]();
+}
+function deTab(t) {
+  DE.tab = t;
+  $$("#deTabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
+  $$(".de-pane").forEach((p) => (p.hidden = p.id !== "de_" + t));
+}
+async function openDesignEditor(id, fresh = null) {
+  await loadDesigns();
+  const base = fresh || designById(id);
+  if (!base) return toast("Design not found");
+  DE.d = clone(base); DE.builtin = !!base.builtin; DE.id = base.id || null; DE.open = null;
+  delete DE.d.builtin;
+  $("#deTitle").textContent = DE.builtin ? `${base.name} · bundled (saving makes your own copy)` : DE.id ? `Edit design: ${base.name}` : "New design";
+  $("#deDelete").hidden = DE.builtin || !DE.id;
+  $("#deCopy").hidden = !DE.id;
+  $("#deNote").textContent = "";
+  const prods = products();
+  $("#deSize").innerHTML = Object.entries(prods).map(([k, v]) => `<option value="${esc(k)}" ${k === (DZ.size || S.settings?.config?.active_product) ? "selected" : ""}>${esc(v.label)}</option>`).join("");
+  const recent = [...S.photos.values()].filter((p) => p.orig_path).sort((a, b) => b.id - a.id).slice(0, 20);
+  $("#dePhoto").innerHTML = `<option value="">Sample picture</option>` + recent.map((p) => `<option value="${p.id}">Photo #${p.id} ${esc(srcName(p.source).name)}</option>`).join("");
+  deRender(); deTab("basics");
+  $("#designEditor").classList.add("open");
+  dePreview(0);
+}
+function dePreview(delay = 220) {
+  clearTimeout(DE.timer);
+  DE.timer = setTimeout(async () => {
+    const seq = ++DE.seq;
+    $("#deSpin").hidden = false;
+    try {
+      const r = await fetch("/api/designs/preview.jpg", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ design: DE.d, product: $("#deSize").value, photo_id: +$("#dePhoto").value || null, max_px: 900 }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Preview failed");
+      const url = URL.createObjectURL(await r.blob());
+      if (seq !== DE.seq) return URL.revokeObjectURL(url);
+      if (DE.url) URL.revokeObjectURL(DE.url);
+      DE.url = url; $("#deImg").src = url;
+    } catch (err) { $("#deNote").textContent = err.message; }
+    finally { if (seq === DE.seq) $("#deSpin").hidden = true; }
+  }, delay);
+}
+$("#deTabs").onclick = (e) => { const b = e.target.closest("[data-t]"); if (b) deTab(b.dataset.t); };
+$("#deSize").onchange = $("#dePhoto").onchange = () => dePreview(0);
+$("#designEditor").addEventListener("input", (e) => {
+  const el = e.target, k = el.dataset.k;
+  if (el.id === "deTags") { DE.d.tags = el.value.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean).slice(0, 6); return; }
+  if (!k) return;
+  let v = el.type === "checkbox" ? el.checked : el.dataset.num !== undefined ? +el.value : el.value;
+  dset(k, v);
+  if (el.type === "range") $("b", el.parentElement).textContent = pctTxt(v, +el.dataset.scale, el.dataset.unit || undefined);
+  if (el.classList.contains("font-sel")) el.style.fontFamily = `'${fontFam(v)}'`;
+  if (/^texts\.\d+\.(content|label)$/.test(k)) { const sm = el.closest("details")?.querySelector("summary"); if (sm) { const t = dget(k.replace(/\.\w+$/, "")); $("b", sm).textContent = t.label || "Text"; $(".muted", sm).textContent = t.content || t.placeholder; } }
+  dePreview(el.type === "range" || el.type === "color" ? 140 : 300);
+});
+$("#designEditor").addEventListener("change", async (e) => {
+  const el = e.target;
+  if (el.id === "deBgKind") {
+    const v = el.value; DE.d.bg.texture = v === "wood" || v === "paper" ? v : "";
+    DE.d.bg.color2 = v === "gradient" ? (DE.d.bg.color2 || "#fff3c4") : "";
+    if (v === "wood" && DE.d.bg.color === "#ffffff") DE.d.bg.color = "#ead6b6";
+    deRender("basics"); dePreview(0);
+  } else if (el.id === "deAddDecor" && el.value) {
+    DE.d.decor.push({ type: el.value, ...clone(DECOR_NEW[el.value]) }); DE.open = "d" + (DE.d.decor.length - 1);
+    deRender("decor"); dePreview(0);
+  } else if (el.dataset.assetFor) {
+    const f = el.files[0]; if (!f) return;
+    try { const r = await upload("/api/designs/assets", f); DZ.cat.assets = r.assets; dset(el.dataset.assetFor, r.ref); deRender(DE.tab); dePreview(0); }
+    catch (err) { toast(err.message); }
+  } else if (el.tagName === "SELECT" && el.dataset.k && (el.dataset.k === "bg.image" || el.dataset.k === "overlay" || /\.asset$/.test(el.dataset.k))) {
+    deRender(DE.tab);
+  }
+});
+$("#designEditor").addEventListener("toggle", (e) => { if (e.target.matches("details[data-open]") && e.target.open) DE.open = e.target.dataset.open; }, true);
+$("#designEditor").addEventListener("click", (e) => {
+  const t = e.target;
+  const box = t.closest("[data-box]");
+  if (box) { DE.d.photo.box = box.dataset.box.split(",").map(Number); deRender("photo"); dePreview(0); return; }
+  if (t.closest("#deAddText")) {
+    DE.d.texts.push({ id: "t" + Date.now().toString(36).slice(-4), label: "Your text", content: "{name}", placeholder: "Your text", font: "Caveat-Bold.ttf", size: 0.1, color: "#222222",
+      box: [0.08, 0.82, 0.84, 0.14], align: "center", accent_font: "", accent_color: "", accent_scale: 1, upper: false, tracking: 0, shadow: false, editable: true, rotate: 0 });
+    DE.open = "t" + (DE.d.texts.length - 1); deRender("texts"); dePreview(0); return;
+  }
+  const rt = t.closest("[data-rm-text]"); if (rt) { e.preventDefault(); DE.d.texts.splice(+rt.dataset.rmText, 1); deRender("texts"); dePreview(0); return; }
+  const rd = t.closest("[data-rm-decor]"); if (rd) { e.preventDefault(); DE.d.decor.splice(+rd.dataset.rmDecor, 1); deRender("decor"); dePreview(0); return; }
+  const ca = t.closest("[data-color-add]"); if (ca) { dget(ca.dataset.colorAdd).push("#14a08d"); deRender("decor"); dePreview(0); return; }
+  const cr = t.closest("[data-color-rm]"); if (cr) { dget(cr.dataset.colorRm).pop(); deRender("decor"); dePreview(0); }
+});
+async function deSave(asCopy = false) {
+  const body = clone(DE.d);
+  if (asCopy) { body.id = ""; body.name = (body.name || "Design") + " copy"; }
+  try {
+    const d = await api("/api/designs", { json: body });
+    await loadDesigns(true);
+    toast(DE.builtin || asCopy ? `Saved as your own design: ${d.name}` : `Design saved: ${d.name}. Waiting photos with it are updated.`, "info");
+    $("#designEditor").classList.remove("open");
+    if (S.page === "designs") { renderDesignGrid(); renderDesignUses(); }
+  } catch (err) { $("#deNote").textContent = err.message; }
+}
+$("#deSave").onclick = () => deSave(false);
+$("#deCopy").onclick = () => deSave(true);
+$("#deDelete").onclick = async () => {
+  if (!DE.id || !confirm(`Delete the design "${DE.d.name}"?`)) return;
+  try { await api(`/api/designs/${encodeURIComponent(DE.id)}`, { method: "DELETE" }); await loadDesigns(true); $("#designEditor").classList.remove("open"); renderDesignGrid(); toast("Design deleted", "info"); }
+  catch (err) { $("#deNote").textContent = err.message; }
+};
+
+/* ---- logo between photos (Print settings) ---- */
+const GL = { image: "b:mark.png" };
+function fillGapLogo(c) {
+  const g = c.gap_logo || {};
+  GL.image = g.image || "b:mark.png";
+  $("#gl_on").checked = !!g.enabled; $("#gl_size").value = g.size ?? 0.8; $("#gl_size").nextElementSibling.textContent = Math.round((g.size ?? 0.8) * 100) + "%";
+  $("#gl_margins").checked = !!g.margins;
+  $("#gl_img").src = `/api/designs/asset?ref=${encodeURIComponent(GL.image)}&k=${Date.now()}`;
+  const sel = g.products || [];
+  $("#gl_products").innerHTML = Object.entries(products()).map(([k, v]) => `<label><input type="checkbox" value="${esc(k)}" ${!sel.length || sel.includes(k) ? "checked" : ""}> ${esc(shortSize(v))} <small>${esc(v.sheet?.preset || "")}${v.sheet?.gap_in ? ` · gap ${fmtIn(v.sheet.gap_in)} in` : " · no gap"}</small></label>`).join("");
+}
+function readGapLogo() {
+  const all = $$("#gl_products input"), on = all.filter((x) => x.checked).map((x) => x.value);
+  return { enabled: $("#gl_on").checked, image: GL.image, size: +$("#gl_size").value, margins: $("#gl_margins").checked, products: on.length === all.length ? [] : on };
+}
+$("#gl_size").oninput = (e) => { e.target.nextElementSibling.textContent = Math.round(e.target.value * 100) + "%"; };
+$("#gl_file").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try { const r = await upload("/api/print/gap_logo", f); GL.image = r.ref; $("#gl_img").src = `/api/designs/asset?ref=${encodeURIComponent(r.ref)}`; toast("Logo uploaded. Switch it on and save.", "info"); }
+  catch (err) { toast(err.message); }
+};
+$("#gl_gap_set").onclick = async () => {
+  const gap = Math.max(0, Math.min(1, +$("#gl_gap").value || 0));
+  const ids = $$("#gl_products input").filter((x) => x.checked).map((x) => x.value);
+  try {
+    for (const id of ids) {
+      const p = clone(products()[id]); if (!p) continue;
+      p.sheet = { ...p.sheet, gap_in: gap };
+      await api(`/api/products/${encodeURIComponent(id)}`, { method: "PUT", json: p });
+    }
+    S.settings = await api("/api/settings"); await refreshState();
+    toast(`Gap between photos set to ${gap} in for ${ids.length} size(s). Check the sheet preview: a wider gap can fit fewer pieces.`, "info");
+    fillGapLogo({ ...S.settings.config.print, gap_logo: readGapLogo() });
+    S.sheetKey = "";
+  } catch (err) { toast(err.message); }
+};
+$("#gl_reset").onclick = () => { GL.image = "b:mark.png"; $("#gl_img").src = "/api/designs/asset?ref=b%3Amark.png"; };
+
+/* ---- customers (Phones & cameras) ---- */
+function renderCustomerPanel() {
+  const st = S.state, c = S.settings?.config; if (!st || !c) return;
+  const cu = c.customer || {};
+  $("#cuQr").src = "/qr/customer.png?" + Date.now();
+  $("#cuUrl").textContent = st.urls.customer || ""; $("#cuUrl").href = st.urls.customer || "#";
+  $("#cuWifiBox").hidden = !st.wifi; $("#cuStep").textContent = st.wifi ? "2. " : "";
+  if (st.wifi) { $("#cuQrWifi").src = "/qr/wifi.png?" + Date.now(); $("#cuWifiName").textContent = c.network.wifi_ssid || ""; }
+  if (document.activeElement?.closest("#custPanel")) return;  // do not overwrite what is being typed
+  $("#cu_on").checked = cu.enabled !== false; $("#cu_title").value = cu.title || ""; $("#cu_msg").value = cu.message || "";
+  $("#cu_ssid").value = c.network.wifi_ssid || ""; $("#cu_pass").value = c.network.wifi_password || "";
+  $("#cu_name").checked = cu.ask_name !== false; $("#cu_nodesign").checked = cu.allow_no_design !== false; $("#cu_auto").checked = !!cu.auto_print;
+  const sel = cu.products || [];
+  $("#cu_products").innerHTML = Object.entries(products()).map(([k, v]) => `<label><input type="checkbox" value="${esc(k)}" ${!sel.length || sel.includes(k) ? "checked" : ""}> ${esc(v.label)}${v.price ? ` <small>${esc(money(v.price))}</small>` : ""}</label>`).join("");
+}
+async function saveCustomer() {
+  const all = $$("#cu_products input"), on = all.filter((x) => x.checked).map((x) => x.value);
+  if (!on.length) return toast("Choose at least one size for customers");
+  const ok = await saveSettings({
+    customer: { enabled: $("#cu_on").checked, title: $("#cu_title").value.trim() || "Send your photos", message: $("#cu_msg").value.trim(),
+      ask_name: $("#cu_name").checked, allow_no_design: $("#cu_nodesign").checked, auto_print: $("#cu_auto").checked, products: on.length === all.length ? [] : on },
+    network: { wifi_ssid: $("#cu_ssid").value.trim(), wifi_password: $("#cu_pass").value },
+  }, "Customer page saved");
+  if (ok) { document.activeElement?.blur(); renderCustomerPanel(); }
+}
+$("#cu_save").onclick = saveCustomer;
+$("#cu_on").onchange = () => saveCustomer();
+$("#cu_print").onclick = async () => {
+  try { await api("/api/poster/print", { json: {} }); toast("Poster sent to the printer (A4)", "info"); } catch (err) { toast(err.message); }
+};
 
 /* ---------- updates ---------- */
 function renderUpdate(u) {
@@ -1249,6 +1696,7 @@ function connect() {
     else if (m.type === "alert") toast(m.message, m.level);
     else if (m.type === "update") renderUpdate(m.update);
     else if (m.type === "settings") { S.settings = m.settings; refreshState(); }
+    else if (m.type === "designs") { if (DZ.cat) { DZ.cat = { ...DZ.cat, ...m }; DZ.ver++; if (S.page === "designs") renderDesignGrid(); } }
     else if (m.type === "event_switched") location.reload();
   };
 }

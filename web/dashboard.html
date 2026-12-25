@@ -19,6 +19,7 @@
     <a data-page="queue"><svg viewBox="0 0 24 24"><path d="M7 8V3h10v5M6 17H4v-7h16v7h-2M7 14h10v7H7z"/></svg>Print queue<span class="navcount warn" id="navQueue"></span></a>
     <a data-page="print"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Print settings</a>
     <a data-page="products"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 7h3v3H8zM13 7h3v3h-3zM8 13h3v3H8zM13 13h3v3h-3z"/></svg>Products &amp; sheets</a>
+    <a data-page="designs"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.6-.8 1.6-1.6 0-1.3-1.1-1.6-1.1-2.8 0-1 .8-1.6 1.8-1.6H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7" r="1.2"/></svg>Designs</a>
     <a data-page="sales"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Sales</a>
     <a data-page="events"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Events</a>
     <a data-page="devices"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>Phones &amp; cameras<span class="navcount ok" id="navDevices"></span></a>
@@ -88,6 +89,7 @@
           <span class="stepper" title="Pieces of each photo"><button data-bulk="minus">−</button><span id="bulkCopies">1</span><button data-bulk="plus">+</button></span>
           <button class="primary" data-bulk="print">Add to sheet</button>
           <button class="soft" data-bulk="look">🎨 Colour</button>
+          <button class="soft" data-bulk="design">🖼 Design</button>
           <select id="bulkProduct" title="Print the selected photos as…"></select>
           <button class="danger" data-bulk="reject">Reject</button>
           <div class="grow"></div>
@@ -151,6 +153,22 @@
         <label class="field"><span>Copies of each sheet</span><input id="pr_sheet_copies" type="number" min="1" max="20"></label>
         <div class="checks"><label><input type="checkbox" id="pr_mirror"> Mirror image (sublimation or transfer paper)</label></div>
       </div>
+      <div class="panel" id="gapLogoPanel">
+        <h2><i class="ic c3"></i>Logo between photos</h2>
+        <label class="switch-row big"><span class="switch"><input type="checkbox" id="gl_on"><i></i></span><span>Print my logo in the white gaps between photos</span></label>
+        <div class="gl-row">
+          <div class="gl-logo"><img id="gl_img" alt="Logo"></div>
+          <div class="gl-btns"><span class="file-btn soft">Upload my logo<input type="file" id="gl_file" accept="image/png,image/jpeg"></span>
+            <button class="link" id="gl_reset">Use the Dear Moments logo</button>
+            <span class="muted small">A PNG with a see-through background looks best.</span></div>
+        </div>
+        <label class="slider"><span>Logo size</span><input type="range" id="gl_size" min="0.3" max="1" step="0.05"><b></b></label>
+        <div class="checks"><label><input type="checkbox" id="gl_margins"> Also in the blank edge around the photos</label></div>
+        <div class="field"><span>Sizes that get the logo</span><div class="chips-check" id="gl_products"></div></div>
+        <div class="gl-gap"><span>Gap between photos</span><input type="number" id="gl_gap" min="0" max="1" step="0.05" value="0.3"><span>in</span>
+          <button class="soft" id="gl_gap_set">Set for ticked sizes</button></div>
+        <p class="muted small" id="gl_hint">The logo fits the white gap between two pieces: 0.1 in gives a tiny logo, 0.3–0.4 in a clear one. A wider gap can fit fewer pieces on a sheet. See it on the sheet previews.</p>
+      </div>
     </div>
     <div class="page-head" style="margin-top:22px"><h2 style="margin:0">Printers</h2><div class="grow"></div><span class="muted small" id="pr_backend"></span></div>
     <p class="muted small">Tick the printers to use. Several ticked printers share the work, and if one runs out of paper the others carry on.</p>
@@ -163,6 +181,26 @@
         <li>If the boxes sit too far right or down, move them with <b>Shift left/right</b> and <b>Shift up/down</b> (mm, minus = left/up).</li>
         <li>For paper type, quality and tray, choose them here, or open <b>Printer preferences</b> for every option of the driver.</li>
       </ol>
+    </div>
+  </section>
+
+  <!-- ---------- Designs ---------- -->
+  <section class="page" id="page-designs">
+    <div class="page-head"><h1>Designs</h1><div class="grow"></div>
+      <span class="file-btn soft" title="A PNG with a see-through window: the photo shows through it">⬆ Upload PNG frame<input type="file" id="dzFrameFile" accept="image/png"></span>
+      <span class="file-btn soft" title=".ttf or .otf font file">🔤 Add a font<input type="file" id="dzFontFile" accept=".ttf,.otf"></span>
+      <button class="primary" id="dzNew">+ New design</button></div>
+    <p class="lead">Frames, words and decorations printed around the photo. One design fits every magnet size. Choose a design for each size below, or give one photo its own design with <b>Edit → Design</b>.</p>
+    <div class="panel">
+      <div class="panel-head"><h2>Design for each size</h2><span class="muted small">New photos of that size get this design. Photos not printed yet change too.</span></div>
+      <div class="dz-uses" id="dzUses"></div>
+    </div>
+    <div class="dz-toolbar"><b>All designs</b><div class="grow"></div><span class="muted small">Preview on</span><select id="dzSize"></select>
+      <div class="seg small" id="dzFilter"><button data-f="all" class="on">All</button><button data-f="mine">Mine</button><button data-f="love">Love</button><button data-f="kids">Kids</button><button data-f="name">With name</button></div></div>
+    <div class="dz-grid" id="dzGrid"></div>
+    <div class="panel" style="margin-top:18px">
+      <div class="panel-head"><h2>Fonts</h2><span class="muted small">Bundled fonts are free to use. Add your own .ttf / .otf with <b>Add a font</b>.</span></div>
+      <div class="font-list" id="dzFonts"></div>
     </div>
   </section>
 
@@ -290,6 +328,33 @@
   <!-- ---------- Devices ---------- -->
   <section class="page" id="page-devices">
     <h1>Phones &amp; cameras</h1>
+    <div class="panel cust-panel" id="custPanel">
+      <div class="panel-head"><h2>Customers: scan a QR, send photos from the gallery</h2><div class="grow"></div>
+        <label class="switch-row"><span class="switch"><input type="checkbox" id="cu_on"><i></i></span><span>On</span></label></div>
+      <div class="cust-grid">
+        <div class="qr-row">
+          <div class="qr" id="cuWifiBox" hidden><img id="cuQrWifi" alt=""><span>1. Join Wi-Fi <b id="cuWifiName"></b></span></div>
+          <div class="qr"><img id="cuQr" alt=""><span><span id="cuStep">2. </span>Send photos</span></div>
+        </div>
+        <div class="cust-form">
+          <p class="muted small">Customers pick photos from their gallery, a size, a design and type their name. Photos arrive in <b>Live photos</b> with their name and the number of magnets they want.</p>
+          <a class="url" id="cuUrl" target="_blank"></a>
+          <div class="field-row"><label class="field"><span>Stall Wi-Fi name (for the Wi-Fi QR)</span><input id="cu_ssid" placeholder="e.g. DearMoments"></label>
+            <label class="field"><span>Wi-Fi password</span><input id="cu_pass"></label></div>
+          <label class="field"><span>Title on their phone</span><input id="cu_title"></label>
+          <label class="field"><span>Message after sending</span><input id="cu_msg"></label>
+          <div class="checks">
+            <label><input type="checkbox" id="cu_name"> Ask for their name (printed on name designs)</label>
+            <label><input type="checkbox" id="cu_nodesign"> Allow "just the photo" (no design)</label>
+            <label><input type="checkbox" id="cu_auto"> Print their photos without my OK (only in Auto print mode)</label>
+          </div>
+          <div class="field"><span>Sizes they can choose</span><div class="chips-check" id="cu_products"></div></div>
+          <div class="row-btns"><button class="primary" id="cu_save">Save</button><div class="grow"></div>
+            <a class="btn soft" href="/api/poster.png" target="_blank" download="dear-moments-poster.png">⬇ Poster (A4)</a>
+            <button class="soft" id="cu_print">🖨 Print poster</button></div>
+        </div>
+      </div>
+    </div>
     <div class="cols2">
       <div class="panel qr-panel">
         <h2>Phones: scan to send photos</h2>
@@ -386,7 +451,7 @@
 <div class="modal" id="photoEditor">
   <div class="dialog wide">
     <header><h2 id="edTitleBar">Edit photo</h2>
-      <div class="seg small" id="edTabs"><button data-tab="look" class="on">🎨 Colour</button><button data-tab="crop">✂ Crop</button></div>
+      <div class="seg small" id="edTabs"><button data-tab="look" class="on">🎨 Colour</button><button data-tab="design">🖼 Design</button><button data-tab="crop">✂ Crop</button></div>
       <button class="ghost" data-close>✕</button></header>
     <div class="body editor-modal">
       <div class="ed-pane" id="edLook">
@@ -403,6 +468,13 @@
           <div class="row-btns"><button class="soft" id="lookReset">Reset</button><button class="soft" id="lookEvent" title="Forget this photo's own look and use the default look">Use default look</button></div>
         </div>
       </div>
+      <div class="ed-pane" id="edDesign" hidden>
+        <div class="ed-preview"><img id="desImg" alt=""><div class="spinner" id="desSpin" hidden></div></div>
+        <div class="ed-controls">
+          <div class="ed-designs" id="edDesigns"></div>
+          <div class="ed-fields" id="edFields"></div>
+        </div>
+      </div>
       <div class="ed-pane center" id="edCrop" hidden>
         <div class="crop-wrap" id="cropWrap"><img id="cropImg" alt=""><div class="crop-box" id="cropBox"></div></div>
         <div class="crop-tools"><span class="muted">Zoom</span><input type="range" id="cropZoom" min="0.15" max="1" step="0.01" value="1"><span class="muted small">Drag the box to move it.</span><button class="soft" id="cropAuto">Auto crop</button></div>
@@ -415,6 +487,29 @@
       <button class="soft" id="edSave">Save</button>
       <button class="primary" id="edPrint">Save &amp; add to sheet</button>
     </footer>
+  </div>
+</div>
+
+<!-- design editor -->
+<div class="modal" id="designEditor">
+  <div class="dialog xwide">
+    <header><h2 id="deTitle">Design</h2><div class="grow"></div>
+      <select id="deSize" title="Preview size"></select>
+      <select id="dePhoto" title="Preview photo"></select>
+      <button class="ghost" data-close>✕</button></header>
+    <div class="body de-body">
+      <div class="de-preview"><img id="deImg" alt=""><div class="spinner" id="deSpin" hidden></div>
+        <div class="muted small center">Exactly as it prints. Dashed text is a placeholder: it shows only in previews.</div></div>
+      <div class="de-side">
+        <div class="seg small wide" id="deTabs"><button data-t="basics" class="on">Basics</button><button data-t="photo">Photo</button><button data-t="texts">Words</button><button data-t="decor">Decorations</button></div>
+        <div class="de-pane" id="de_basics"></div>
+        <div class="de-pane" id="de_photo" hidden></div>
+        <div class="de-pane" id="de_texts" hidden></div>
+        <div class="de-pane" id="de_decor" hidden></div>
+      </div>
+    </div>
+    <footer><button class="danger" id="deDelete">Delete</button><span class="muted small" id="deNote"></span><div class="grow"></div>
+      <button class="soft" id="deCopy">Save as a copy</button><button class="primary" id="deSave">Save design</button></footer>
   </div>
 </div>
 

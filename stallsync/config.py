@@ -24,7 +24,8 @@ PRODUCT_BASE: dict = {
     "match_orientation": False,  # landscape photos become landscape pieces
     "fit_background": "#ffffff",
     "border_in": 0.0,  # white border inside each piece (hides small cutting errors)
-    "template": "",  # optional PNG frame with a transparent window
+    "design": "",  # design drawn around every photo of this size ('' = none); a photo can have its own
+    "template": "",  # optional PNG frame with a transparent window (older, simpler than a design)
     "template_landscape": "",
     "photo_area": [0, 0, 1, 1],
     "text": {"enabled": False, "content": "{event} | {date}", "area": [0, 0.9, 1, 0.1],
@@ -123,6 +124,27 @@ DEFAULTS: dict = {
         # (driver codes from Print settings), offset_x_mm, offset_y_mm, scale_x_pct, scale_y_pct
         "printer_options": {},
         "scale": "fill",  # fill = actual size (recommended), fit = shrink into the printable area
+        # your logo printed in the white gaps between neighbouring pieces on a sheet
+        "gap_logo": {
+            "enabled": False,
+            "image": "b:mark.png",  # b: = bundled Dear Moments logo, a:<file> = a picture you uploaded
+            "size": 0.8,  # share of the gap the logo may fill (0.3 .. 1)
+            "margins": False,  # also in the blank edge around the pieces
+            "products": [],  # sizes that get it ([] = every size)
+        },
+    },
+    # QR page for customers: they pick photos from their gallery, a size, a design and their name
+    "customer": {
+        "enabled": True,
+        "title": "Send your photos",
+        "message": "Show your order number at the counter to pay and collect your magnets.",
+        "ask_name": True,
+        "products": [],  # sizes customers may choose ([] = every size)
+        "designs": [],  # designs customers may choose ([] = every design marked for customers)
+        "allow_no_design": True,
+        "max_photos": 20,
+        "max_copies": 10,
+        "auto_print": False,  # False = customer photos wait in Waiting until you press Print
     },
     "processing": {"workers": 3},
 }

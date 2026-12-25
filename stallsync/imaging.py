@@ -247,10 +247,23 @@ def draw_text(canvas: Image.Image, text: str, area: list, size_pt: float, dpi: i
 # main entry
 # ---------------------------------------------------------------------------
 def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Path,
-                  manual_crop: list | None = None) -> Image.Image:
+                  manual_crop: list | None = None, design: dict | None = None,
+                  values: dict | None = None) -> Image.Image:
     """Return the finished print-ready image for one piece (magnet / photo)."""
     pw, ph = (inches_to_px(v, product["dpi"]) for v in product["size_in"])
     im = open_oriented(src, need_px=2 * max(pw, ph))
+
+    if design:  # a design draws the frame, texts and decorations around the photo
+        from . import designs
+
+        if product.get("match_orientation") and pw != ph and (im.width > im.height) != (pw > ph):
+            pw, ph = ph, pw
+        x0, y0, x1, y1 = designs.photo_box_px(design, (pw, ph))
+        photo = fit_photo(im, (x1 - x0, y1 - y0), product.get("crop", "center"), manual_crop, product.get("fit_background"))
+        photo = adjust(photo, adj)
+        vals = {"event": event.get("name", ""), "date": event.get("date_text") or ""}
+        vals.update(values or {})
+        return designs.render(design, photo, (pw, ph), vals)
 
     # orientation: only swap when it is safe for the frame design
     landscape_photo = im.width > im.height
@@ -315,8 +328,66 @@ def sheet_slots(product: dict) -> int:
     return compute_layout(product)["count"]
 
 
-def compose_sheet(pieces: list[Path | None], product: dict, label: str = "") -> Image.Image:
-    """Arrange finished pieces on one sheet (white background). `None` leaves a slot empty."""
+def _gap_logo_boxes(cells, cw, ch, sw, sh, margins: bool, edge: int):
+    """Rectangles of white space between neighbouring pieces (and the outer margin if asked)."""
+    xs = sorted({x for x, _ in cells})
+    ys = sorted({y for _, y in cells})
+    have = set(cells)
+    boxes = []
+    for (x, y) in cells:
+        nx = next((v for v in xs if v > x), None)  # neighbour to the right
+        if nx is not None and (nx, y) in have and nx - (x + cw) > 2:
+            boxes.append((x + cw, y, nx, y + ch))
+        ny = next((v for v in ys if v > y), None)  # neighbour below
+        if ny is not None and (x, ny) in have and ny - (y + ch) > 2:
+            boxes.append((x, y + ch, x + cw, ny))
+    if margins and cells:
+        left, top = min(xs), min(ys)
+        right, bottom = max(xs) + cw, max(ys) + ch
+        for x in xs:
+            if top - edge > 4:
+                boxes.append((x, edge, x + cw, top))
+            if sh - edge - bottom > 4:
+                boxes.append((x, bottom, x + cw, sh - edge))
+        for y in ys:
+            if left - edge > 4:
+                boxes.append((edge, y, left, y + ch))
+            if sw - edge - right > 4:
+                boxes.append((right, y, sw - edge, y + ch))
+    return boxes
+
+
+def draw_gap_logos(sheet: Image.Image, cells, cw, ch, logo: Image.Image, share: float = 0.8,
+                   margins: bool = False, edge: int = 0) -> int:
+    """Put the logo in every white gap between two pieces. Returns how many were drawn."""
+    logo = logo.convert("RGBA")
+    bbox = logo.getchannel("A").getbbox()
+    if bbox:
+        logo = logo.crop(bbox)
+    share = max(0.2, min(1.0, float(share or 0.8)))
+    n = 0
+    for x0, y0, x1, y1 in _gap_logo_boxes(cells, cw, ch, *sheet.size, margins, edge):
+        bw, bh = x1 - x0, y1 - y0
+        best = None
+        for rot in (False, True):  # turn the logo if it fits bigger in a tall, narrow gap
+            lw, lh = (logo.height, logo.width) if rot else logo.size
+            s = min(bw * share / lw, bh * share / lh, min(bw, bh) * 3 / max(lw, lh))
+            if best is None or s > best[0]:
+                best = (s, rot)
+        s, rot = best
+        im = logo.rotate(90, expand=True) if rot else logo
+        w, h = int(im.width * s), int(im.height * s)
+        if w < 6 or h < 6:
+            continue
+        im = im.resize((w, h), Image.LANCZOS)
+        sheet.paste(im, (x0 + (bw - w) // 2, y0 + (bh - h) // 2), im)
+        n += 1
+    return n
+
+
+def compose_sheet(pieces: list[Path | None], product: dict, label: str = "", gap_logo: dict | None = None) -> Image.Image:
+    """Arrange finished pieces on one sheet (white background). `None` leaves a slot empty.
+    gap_logo: {"image": PIL image, "size": 0.8, "margins": bool} puts a logo between pieces."""
     dpi = int(product["dpi"])
     lay = compute_layout(product)
     px = lambda v: inches_to_px(v, dpi)  # noqa: E731
@@ -336,6 +407,10 @@ def compose_sheet(pieces: list[Path | None], product: dict, label: str = "") -> 
         sheet.paste(im.convert("RGB"), (x, y))
     if not cells:
         return sheet
+    if gap_logo and gap_logo.get("image") is not None:
+        filled = [c for c, p in zip(cells, pieces) if p is not None]
+        draw_gap_logos(sheet, filled if len(filled) > 1 else cells, cw, ch, gap_logo["image"],
+                       gap_logo.get("size", 0.8), bool(gap_logo.get("margins")), px(0.12))
     d = ImageDraw.Draw(sheet)
     left = min(x for x, _ in cells)
     top = min(y for _, y in cells)

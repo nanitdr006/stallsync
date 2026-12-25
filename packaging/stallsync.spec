@@ -10,7 +10,7 @@ hidden = (
     collect_submodules("uvicorn")
     + collect_submodules("pyftpdlib")
     + collect_submodules("pystray")
-    + ["win32timezone", "PIL._tkinter_finder", "stallsync.tls"]
+    + ["win32timezone", "PIL._tkinter_finder", "stallsync.tls", "stallsync.designs", "stallsync.poster"]
 )
 datas = [(str(ROOT / "web"), "web"), (str(ROOT / "templates"), "templates"),
          (str(ROOT / "config.example.yaml"), ".")]

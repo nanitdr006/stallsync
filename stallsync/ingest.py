@@ -50,10 +50,14 @@ class Ingestor:
         return Path(name).suffix.lower() in exts and not is_temp_name(Path(name).name)
 
     # ---- receive ---------------------------------------------------------
-    def submit_bytes(self, data: bytes, source: str, name: str, product: str | None = None) -> tuple[int | None, bool]:
-        """Returns (photo_id, is_new). product: print size chosen on the phone (else the active one)."""
+    def submit_bytes(self, data: bytes, source: str, name: str, product: str | None = None,
+                     extra: dict | None = None) -> tuple[int | None, bool]:
+        """Returns (photo_id, is_new). product: print size chosen on the phone (else the active one).
+        extra: design / texts / name / wanted chosen by a customer."""
         sha1 = hashlib.sha1(data).hexdigest()
         pid = self.db.add_photo(sha1, source, name, product or self.cfg.get("active_product"))
+        if pid is not None and extra:
+            self.db.update_photo(pid, **{k: v for k, v in extra.items() if k in ("design", "texts", "name", "wanted")})
         if pid is None:
             dup = self.db.one("SELECT id FROM photos WHERE sha1=?", (sha1,))
             return (dup["id"] if dup else None), False
@@ -102,6 +106,13 @@ class Ingestor:
         """The photo's own colour look, or the event's default."""
         return photo.get("adjust") or self.cfg.get("adjust", {}) or {}
 
+    def design_for(self, photo: dict, product: dict) -> dict | None:
+        """The photo's own design, else its product's ('none' = no design)."""
+        from . import designs
+
+        did = photo.get("design") or product.get("design") or ""
+        return designs.get_design(did) if did and did != "none" else None
+
     def reprocess(self, pid: int, print_copies: int = 0) -> None:
         self.pool.submit(self._process_safe, pid, False, print_copies)
 
@@ -128,6 +139,7 @@ class Ingestor:
         img = imaging.process_photo(
             Path(photo["orig_path"]), product, self.look_for(photo), self.cfg.get("event", {}),
             self.cfg.path.resolve().parent, manual_crop=photo.get("crop"),
+            design=self.design_for(photo, product), values={"name": photo.get("name") or "", "texts": photo.get("texts") or {}},
         )
         processed = self.dirs["processed"] / f"{pid:05d}.jpg"
         thumb = self.dirs["thumbs"] / f"{pid:05d}.jpg"
@@ -141,8 +153,9 @@ class Ingestor:
             fields["processed_at"] = time.time()
         self.db.update_photo(pid, **fields)
         self.bus.publish("photo", photo=self.db.photo(pid))
-        if first and self.cfg.get("print.mode") == "auto":
-            self.queue.add(pid, int(self.cfg.get("print.copies", 1)))
+        customer = str(photo.get("source") or "").startswith("customer:")
+        if first and self.cfg.get("print.mode") == "auto" and (not customer or self.cfg.get("customer.auto_print")):
+            self.queue.add(pid, int(photo.get("wanted") or self.cfg.get("print.copies", 1)))
         elif print_copies:
             self.queue.add(pid, print_copies)
 

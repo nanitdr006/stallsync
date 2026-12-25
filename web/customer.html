@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fff9f4">
+<title>Dear Moments - make your magnets</title>
+<link rel="icon" href="/icon.png">
+<style>
+  @font-face { font-family: "Fredoka"; src: url("/static/brand/fredoka.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }
+  :root { --bg:#fff9f4; --panel:#fff; --line:#efe3d8; --text:#3b0c2e; --muted:#7d6273; --accent:#f25a4c; --teal:#14a08d; --yellow:#f9c31b; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  body { margin: 0 auto; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, Roboto, "Segoe UI", sans-serif; padding: 10px 16px 120px; max-width: 600px; }
+  .logo { display: block; width: min(260px, 70%); margin: 4px auto 0; }
+  h1 { font: 600 24px/1.2 "Fredoka", system-ui, sans-serif; margin: 6px 0 2px; text-align: center; }
+  h2 { font: 600 18px "Fredoka", system-ui, sans-serif; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  h2 .n { width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 15px; flex: none; }
+  .muted { color: var(--muted); font-size: 14px; } .center { text-align: center; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 14px; margin: 14px 0; box-shadow: 0 4px 14px rgba(59,12,46,.05); }
+  input[type=text] { width: 100%; padding: 13px 14px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; color: var(--text); font-size: 17px; }
+  input[type=text]:focus { outline: none; border-color: var(--accent); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { padding: 10px 14px; border-radius: 14px; border: 2px solid var(--line); background: #fff; font: 600 15px system-ui; color: var(--text); text-align: left; }
+  .chip small { display: block; font-weight: 500; color: var(--muted); font-size: 12.5px; }
+  .chip.on { border-color: var(--accent); background: #fff1ef; }
+  .designs { display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x mandatory; }
+  .design { flex: none; width: 118px; scroll-snap-align: start; border: 3px solid transparent; border-radius: 14px; padding: 4px; background: none; color: var(--text); font: 600 12.5px system-ui; text-align: center; }
+  .design img, .design .none { display: block; width: 100%; aspect-ratio: var(--ar, 1); object-fit: contain; border-radius: 8px; background: #f3ece5; }
+  .design .none { display: grid; place-items: center; font-size: 30px; color: var(--muted); }
+  .design span { display: block; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .design.on { border-color: var(--accent); background: #fff1ef; }
+  .fields { display: grid; gap: 10px; margin-top: 10px; }
+  .fields label { font-size: 14px; font-weight: 600; display: grid; gap: 4px; }
+  .pick { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; padding: 22px; border-radius: 18px; border: 0;
+    font: 600 20px "Fredoka", system-ui, sans-serif; color: #fff; background: var(--teal); box-shadow: 0 8px 20px rgba(20,160,141,.25); }
+  .pick small { font: 500 13px system-ui; opacity: .9; }
+  .pick input { display: none; }
+  .photos { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 12px; }
+  .ph { position: relative; border-radius: 14px; overflow: hidden; background: #fff; border: 1px solid var(--line); }
+  .ph img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+  .ph .x { position: absolute; top: 6px; right: 6px; width: 30px; height: 30px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55); color: #fff; font-size: 16px; }
+  .ph .see { position: absolute; top: 6px; left: 6px; padding: 5px 9px; border-radius: 14px; border: 0; background: rgba(255,255,255,.9); color: var(--text); font: 600 12px system-ui; }
+  .ph .row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; font-size: 13px; }
+  .step { display: flex; align-items: center; gap: 6px; }
+  .step button { width: 32px; height: 32px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; font-size: 18px; color: var(--text); }
+  .step b { min-width: 18px; text-align: center; }
+  .ph .st { position: absolute; left: 0; right: 0; bottom: 44px; padding: 4px 8px; font-size: 12px; font-weight: 700; color: #fff; background: rgba(59,12,46,.75); }
+  .ph.done .st { background: rgba(20,160,141,.9); } .ph.fail .st { background: rgba(224,65,58,.9); }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: rgba(255,249,244,.96); border-top: 1px solid var(--line); backdrop-filter: blur(6px); }
+  .bar .in { max-width: 600px; margin: auto; display: flex; align-items: center; gap: 12px; }
+  .bar .sum { flex: 1; font-size: 14px; color: var(--muted); } .bar .sum b { color: var(--text); font-size: 16px; display: block; }
+  .send { padding: 15px 22px; border-radius: 16px; border: 0; background: var(--accent); color: #fff; font: 600 18px "Fredoka", system-ui; box-shadow: 0 8px 20px rgba(242,90,76,.3); }
+  .send:disabled { opacity: .45; box-shadow: none; }
+  .done { text-align: center; padding: 30px 10px; }
+  .done .tick { width: 90px; height: 90px; border-radius: 50%; background: var(--teal); color: #fff; font-size: 52px; display: grid; place-items: center; margin: 10px auto; }
+  .done .order { font: 600 30px "Fredoka", system-ui; margin: 10px 0; color: var(--accent); }
+  .again { margin-top: 18px; padding: 14px 20px; border-radius: 14px; border: 2px solid var(--accent); background: #fff; color: var(--accent); font: 600 17px "Fredoka", system-ui; }
+  .off { padding: 14px; border-radius: 14px; background: #fde8e6; border: 1px solid #e0413a; margin: 16px 0; text-align: center; }
+  .modal { position: fixed; inset: 0; background: rgba(30,10,25,.7); display: grid; place-items: center; z-index: 10; padding: 20px; }
+  .modal .box { background: #fff; border-radius: 18px; padding: 14px; max-width: 420px; width: 100%; text-align: center; }
+  .modal img { max-width: 100%; max-height: 62vh; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+  .modal button { margin-top: 12px; padding: 12px 22px; border-radius: 12px; border: 0; background: var(--accent); color: #fff; font: 600 16px system-ui; }
+  .spin { width: 40px; height: 40px; border: 4px solid #eee; border-top-color: var(--accent); border-radius: 50%; animation: s 1s linear infinite; margin: 30px auto; }
+  @keyframes s { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<img class="logo" src="/static/brand/logo.png" alt="Dear Moments">
+<h1 id="title">Send your photos</h1>
+<p class="muted center" id="event"></p>
+<div class="off" id="offMsg" hidden>Sending photos is turned off at this stall right now. Please ask at the counter.</div>
+
+<main id="form">
+  <section class="card" id="nameCard">
+    <h2><span class="n">1</span> Your name</h2>
+    <input type="text" id="name" maxlength="40" autocomplete="given-name" placeholder="So we can find your magnets">
+  </section>
+
+  <section class="card" id="sizeCard">
+    <h2><span class="n" data-n>2</span> Size</h2>
+    <div class="chips" id="sizes"></div>
+  </section>
+
+  <section class="card" id="designCard">
+    <h2><span class="n" data-n>3</span> Design</h2>
+    <div class="designs" id="designs"></div>
+    <div class="fields" id="fields"></div>
+  </section>
+
+  <section class="card">
+    <h2><span class="n" data-n>4</span> Photos</h2>
+    <label class="pick">🖼️ Choose photos
+      <small>from your gallery</small>
+      <input type="file" id="files" accept="image/*" multiple>
+    </label>
+    <div class="photos" id="photos"></div>
+  </section>
+</main>
+
+<section class="done" id="done" hidden>
+  <div class="tick">✓</div>
+  <h1>Sent!</h1>
+  <div class="order" id="orderNo"></div>
+  <p id="doneMsg"></p>
+  <button class="again" id="again">Send more photos</button>
+</section>
+
+<div class="bar" id="bar">
+  <div class="in">
+    <div class="sum" id="sum"><b>No photos yet</b>Choose photos to make magnets</div>
+    <button class="send" id="send" disabled>Send</button>
+  </div>
+</div>
+
+<div class="modal" id="modal" hidden><div class="box"><div id="mbody"></div><button id="mclose">OK</button></div></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let CFG = null;
+const ST = { product: "", design: "", texts: {}, items: [], sending: false };
+const saved = JSON.parse(localStorage.getItem("dm-customer") || "{}");
+
+async function boot() {
+  try { CFG = await (await fetch("/api/customer/config")).json(); }
+  catch (e) { $("#offMsg").hidden = false; $("#offMsg").textContent = "Cannot reach the stall. Check that you are on the stall Wi-Fi, then reload."; $("#form").hidden = true; $("#bar").hidden = true; return; }
+  $("#title").textContent = CFG.title;
+  $("#event").textContent = CFG.event || "";
+  if (!CFG.enabled) { $("#offMsg").hidden = false; $("#form").hidden = true; $("#bar").hidden = true; return; }
+  $("#nameCard").hidden = !CFG.ask_name;
+  $("#name").value = saved.name || "";
+  let n = CFG.ask_name ? 2 : 1;
+  if (CFG.products.length < 2) $("#sizeCard").hidden = true;
+  else $("#sizeCard [data-n]").textContent = n++;
+  if (!CFG.designs.length) $("#designCard").hidden = true;
+  else $("#designCard [data-n]").textContent = n++;
+  document.querySelectorAll("section.card")[3].querySelector("[data-n]").textContent = n;
+  ST.product = CFG.products.find((p) => p.id === saved.product)?.id || CFG.products.find((p) => p.id === CFG.active_product)?.id || CFG.products[0]?.id || "";
+  const pd = CFG.products.find((p) => p.id === ST.product);
+  ST.design = saved.design && (saved.design === "none" || CFG.designs.some((d) => d.id === saved.design)) ? saved.design : (pd?.design || (CFG.allow_no_design ? "none" : CFG.designs[0]?.id || ""));
+  renderSizes(); renderDesigns(); renderSum();
+}
+const fmtIn = (s) => s ? `${+(+s[0]).toFixed(2)} × ${+(+s[1]).toFixed(2)} in` : "";
+const priceOf = () => +(CFG.products.find((p) => p.id === ST.product)?.price || 0);
+function renderSizes() {
+  $("#sizes").innerHTML = CFG.products.map((p) => `<button class="chip ${p.id === ST.product ? "on" : ""}" data-p="${esc(p.id)}">${esc(fmtIn(p.size_in))}<small>${esc(p.label)}${p.price ? ` · ${esc(CFG.currency)}${esc(p.price)}` : ""}</small></button>`).join("");
+}
+$("#sizes").onclick = (e) => {
+  const b = e.target.closest("[data-p]"); if (!b) return;
+  ST.product = b.dataset.p; remember(); renderSizes(); renderDesigns(); renderSum();
+};
+function renderDesigns() {
+  const p = CFG.products.find((x) => x.id === ST.product) || {};
+  const ar = p.size_in ? p.size_in[0] / p.size_in[1] : 1;
+  let html = CFG.allow_no_design ? `<button class="design ${ST.design === "none" ? "on" : ""}" data-d="none" style="--ar:${ar}"><div class="none">🖼️</div><span>Just the photo</span></button>` : "";
+  html += CFG.designs.map((d) => `<button class="design ${ST.design === d.id ? "on" : ""}" data-d="${esc(d.id)}" style="--ar:${ar}"><img loading="lazy" src="/api/customer/thumb/${encodeURIComponent(d.id)}.jpg?product=${encodeURIComponent(ST.product)}&px=260" alt=""><span>${esc(d.name)}</span></button>`).join("");
+  $("#designs").innerHTML = html;
+  const d = CFG.designs.find((x) => x.id === ST.design);
+  // texts the customer can change; a text that holds {name} uses the name above
+  const own = (d?.texts || []).filter((t) => !(t.name_field && CFG.ask_name && t.content.trim() === "{name}"));
+  $("#fields").innerHTML = own.map((t) => `<label>${esc(t.label)}<input type="text" maxlength="60" data-t="${esc(t.id)}" value="${esc(ST.texts[t.id] || "")}" placeholder="${esc(t.placeholder || t.content.replace(/[{}*]/g, ""))}"></label>`).join("")
+    + (d && d.texts.some((t) => t.name_field) && CFG.ask_name ? `<div class="muted">Your name above is printed on this design.</div>` : "");
+}
+$("#designs").onclick = (e) => {
+  const b = e.target.closest("[data-d]"); if (!b) return;
+  ST.design = b.dataset.d; ST.texts = {}; remember(); renderDesigns();
+};
+$("#fields").oninput = (e) => { const t = e.target.dataset.t; if (t) ST.texts[t] = e.target.value; };
+$("#name").oninput = () => remember();
+function remember() { localStorage.setItem("dm-customer", JSON.stringify({ name: $("#name").value.trim(), product: ST.product, design: ST.design })); }
+
+/* photos */
+$("#files").onchange = (e) => {
+  const files = [...e.target.files].filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name));
+  for (const f of files) {
+    if (ST.items.length >= CFG.max_photos) { alert(`You can send up to ${CFG.max_photos} photos at a time.`); break; }
+    ST.items.push({ file: f, url: URL.createObjectURL(f), copies: 1, state: "", id: null, key: Math.random().toString(36).slice(2) });
+  }
+  e.target.value = "";
+  renderPhotos(); renderSum();
+};
+function renderPhotos() {
+  $("#photos").innerHTML = ST.items.map((it) => `<div class="ph ${it.state}" data-k="${it.key}"><img src="${it.url}" alt="">
+    ${ST.sending ? "" : `<button class="x" data-a="rm" aria-label="Remove">✕</button><button class="see" data-a="see">👀 Preview</button>`}
+    ${it.state ? `<div class="st">${it.state === "done" ? "Sent ✓" : it.state === "fail" ? "Not sent, will retry" : "Sending…"}</div>` : ""}
+    <div class="row"><span>Magnets</span><span class="step"><button data-a="minus" ${ST.sending ? "disabled" : ""}>−</button><b>${it.copies}</b><button data-a="plus" ${ST.sending ? "disabled" : ""}>+</button></span></div></div>`).join("");
+}
+$("#photos").onclick = async (e) => {
+  const b = e.target.closest("[data-a]"); if (!b || ST.sending) return;
+  const it = ST.items.find((x) => x.key === b.closest(".ph").dataset.k); if (!it) return;
+  const a = b.dataset.a;
+  if (a === "rm") { URL.revokeObjectURL(it.url); ST.items = ST.items.filter((x) => x !== it); }
+  else if (a === "plus") it.copies = Math.min(CFG.max_copies, it.copies + 1);
+  else if (a === "minus") it.copies = Math.max(1, it.copies - 1);
+  else if (a === "see") return preview(it);
+  renderPhotos(); renderSum();
+};
+function renderSum() {
+  const n = ST.items.length, m = ST.items.reduce((s, it) => s + it.copies, 0), pr = priceOf();
+  $("#sum").innerHTML = n ? `<b>${m} magnet${m > 1 ? "s" : ""}${pr ? ` · ${esc(CFG.currency)}${m * pr}` : ""}</b>${n} photo${n > 1 ? "s" : ""}` : "<b>No photos yet</b>Choose photos to make magnets";
+  $("#send").disabled = !n || ST.sending;
+  $("#send").textContent = ST.sending ? "Sending…" : "Send";
+}
+
+function shrink(file, max) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      if (s === 1 && file.type === "image/jpeg") return resolve(file);
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob((b) => resolve(b || file), "image/jpeg", CFG.quality || 0.9);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };  // e.g. HEIC: the laptop reads it
+    img.src = url;
+  });
+}
+async function preview(it) {
+  $("#mbody").innerHTML = '<div class="spin"></div><div class="muted">Making your preview…</div>';
+  $("#modal").hidden = false;
+  try {
+    const fd = new FormData();
+    fd.append("file", await shrink(it.file, 1000), "preview.jpg");
+    fd.append("product", ST.product); fd.append("design", ST.design);
+    fd.append("texts", JSON.stringify(ST.texts)); fd.append("name", $("#name").value.trim());
+    const r = await fetch("/api/customer/preview", { method: "POST", body: fd });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Preview failed");
+    const url = URL.createObjectURL(await r.blob());
+    $("#mbody").innerHTML = `<img src="${url}" alt="Your magnet"><div class="muted" style="margin-top:8px">This is how your magnet will look.</div>`;
+  } catch (e) { $("#mbody").innerHTML = `<p>${esc(e.message)}</p>`; }
+}
+$("#mclose").onclick = () => { $("#modal").hidden = true; };
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+$("#send").onclick = async () => {
+  const name = $("#name").value.trim();
+  if (CFG.ask_name && !name) { $("#name").focus(); $("#name").placeholder = "Please type your name"; return; }
+  remember();
+  ST.sending = true; renderSum(); renderPhotos();
+  for (const it of ST.items) {
+    if (it.state === "done") continue;
+    it.state = "busy"; renderPhotos();
+    let ok = false;
+    for (let attempt = 0; attempt < 5 && !ok; attempt++) {
+      try {
+        const fd = new FormData();
+        const blob = it.blob || (it.blob = await shrink(it.file, CFG.max_side || 2400));
+        fd.append("file", blob, (it.file.name || "photo").replace(/\.[^.]+$/, "") + ".jpg");
+        fd.append("name", name); fd.append("product", ST.product); fd.append("design", ST.design);
+        fd.append("texts", JSON.stringify(ST.texts)); fd.append("copies", it.copies);
+        const r = await fetch("/api/customer/upload", { method: "POST", body: fd });
+        if (r.status === 403) throw Object.assign(new Error("off"), { stop: true });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        it.id = (await r.json()).id; ok = true;
+      } catch (e) {
+        if (e.stop) { $("#offMsg").hidden = false; ST.sending = false; renderSum(); return; }
+        await sleep(1500 * (attempt + 1));
+      }
+    }
+    it.state = ok ? "done" : "fail"; renderPhotos();
+  }
+  ST.sending = false;
+  const failed = ST.items.filter((it) => it.state !== "done");
+  if (failed.length) { renderSum(); $("#send").textContent = `Retry ${failed.length}`; return; }
+  const ids = ST.items.map((it) => it.id).filter(Boolean);
+  const m = ST.items.reduce((s, it) => s + it.copies, 0);
+  $("#orderNo").textContent = ids.length ? (ids.length > 3 ? `#${ids[0]} – #${ids[ids.length - 1]}` : ids.map((i) => "#" + i).join("  ")) : "";
+  $("#doneMsg").textContent = `${name ? name + ", your" : "Your"} ${m} magnet${m > 1 ? "s are" : " is"} on the way. ${CFG.message || ""}`;
+  $("#form").hidden = true; $("#bar").hidden = true; $("#done").hidden = false;
+  scrollTo(0, 0);
+};
+$("#again").onclick = () => {
+  ST.items.forEach((it) => URL.revokeObjectURL(it.url));
+  ST.items = []; $("#done").hidden = true; $("#form").hidden = false; $("#bar").hidden = false;
+  renderPhotos(); renderSum();
+};
+boot();
+</script>
+</body>
+</html>

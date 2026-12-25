@@ -63,6 +63,8 @@ products:
     match_orientation: false       # true = landscape photos become landscape pieces
     fit_background: "#ffffff"
     border_in: 0.0                 # white border inside each piece, e.g. 0.04 (1 mm)
+    design: ""                     # design for this size: "" = plain photo, or a design id (Designs page),
+                                   # e.g. doodle-love, together-maroon, red-polaroid, wood-polaroid
     template: ""                   # optional PNG frame with a transparent window ("" = plain photo)
     template_landscape: ""
     photo_area: [0, 0, 1, 1]       # where the photo goes inside a frame: x, y, width, height (0..1)
@@ -122,6 +124,12 @@ print:
   scale: fill                      # fill = actual size (recommended), fit = shrink into the printable area
   mirror: false                    # mirror image, for sublimation / transfer paper
   sheet_copies: 1                  # print every sheet this many times
+  gap_logo:                        # your logo in the white gaps between photos on the sheet
+    enabled: false
+    image: "b:mark.png"            # b:mark.png = the Dear Moments heart; upload your own on Print settings
+    size: 0.8                      # share of the gap the logo fills
+    margins: false                 # also in the blank edge around the photos
+    products: []                   # [] = every size, or a list of product ids
   printer_options: {}              # per printer (set on the Print settings page), e.g.
   #  "Canon G3010":
   #    quality: high                # high | normal | draft (empty = printer's setting)
@@ -132,6 +140,18 @@ print:
   #    scale_y_pct: 100.5
   #    offset_x_mm: -0.8            # shift left (-) or right (+)
   #    offset_y_mm: 0.5             # shift up (-) or down (+)
+
+customer:                          # customers scan a QR (http://<laptop>:8080/c) and send photos from their gallery
+  enabled: true
+  title: "Send your photos"
+  message: "Show your order number at the counter to pay and collect your magnets."
+  ask_name: true                   # their name fills {name} in name designs
+  products: []                     # sizes they can choose ([] = all)
+  designs: []                      # designs they can choose ([] = all designs marked for customers)
+  allow_no_design: true
+  max_photos: 20
+  max_copies: 10
+  auto_print: false                # true = in Auto print mode their photos print without your OK
 
 processing:
   workers: 3

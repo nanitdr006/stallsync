@@ -271,12 +271,26 @@ class PrintQueue:
             p = self.db.photo(pid)
             path = p and (p.get("thumb_path") or p.get("processed_path"))
             pieces.append(Path(path) if path and Path(path).exists() else None)
-        sheet = imaging.compose_sheet(pieces, small)
+        sheet = imaging.compose_sheet(pieces, small, gap_logo=self.gap_logo(product_id))
         if self.cfg.get("print.mirror"):
             sheet = imaging.ImageOps.mirror(sheet)
         buf = io.BytesIO()
         sheet.save(buf, "JPEG", quality=85)
         return buf.getvalue()
+
+    def gap_logo(self, product_id: str) -> dict | None:
+        """Logo between the pieces of this size's sheets, if switched on."""
+        from . import designs
+
+        g = self.cfg.get("print.gap_logo") or {}
+        if not g.get("enabled"):
+            return None
+        if g.get("products") and product_id not in g["products"]:
+            return None
+        im = designs.load_asset(g.get("image") or "b:mark.png")
+        if im is None:
+            return None
+        return {"image": im, "size": g.get("size", 0.8), "margins": bool(g.get("margins"))}
 
     def printer_options(self, name: str) -> dict:
         return dict((self.cfg.get("print.printer_options") or {}).get(name or "", {}) or {})
@@ -505,7 +519,7 @@ class PrintQueue:
             ids = sorted(set(job["photo_ids"]))
             label = (f"{self.cfg.get('event.name', '')}  ·  sheet {job_id}  ·  "
                      + " ".join(f"#{i}" for i in ids[:30]) + (" …" if len(ids) > 30 else ""))
-            sheet = imaging.compose_sheet(pieces, product, label=label)
+            sheet = imaging.compose_sheet(pieces, product, label=label, gap_logo=self.gap_logo(product["id"]))
             if self.cfg.get("print.mirror"):  # sublimation / transfer paper
                 sheet = imaging.ImageOps.mirror(sheet)
             path = self.sheets_dir / f"sheet_{job_id:05d}.jpg"

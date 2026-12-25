@@ -117,6 +117,25 @@ def smoke_test(result_path: str) -> int:
         checks["sheet_px"] = list(sheet.size)
         checks["sheet_pieces"] = len(job["photo_ids"])
 
+        # 3.3: every bundled design renders with its bundled fonts, the customer page and the poster work
+        from . import designs
+
+        fonts = {f["id"] for f in designs.font_list()}
+        missing = sorted({t["font"] for d in designs.list_designs() for t in d["texts"]} - fonts)
+        if missing:
+            raise RuntimeError(f"fonts missing from the build: {missing}")
+        checks["designs"] = len(designs.list_designs())
+        checks["fonts"] = len(fonts)
+        im = designs.render(designs.get_design("doodle-love"), designs.sample_photo(), (600, 600), {"name": "Test"})
+        checks["design_px"] = list(im.size)
+        with urllib.request.urlopen(f"http://127.0.0.1:{web_port}/c", timeout=5) as r:
+            checks["customer_page"] = r.status == 200 and b"Send" in r.read()
+        with urllib.request.urlopen(f"http://127.0.0.1:{web_port}/api/customer/config", timeout=10) as r:
+            checks["customer_designs"] = len(json.load(r)["designs"])
+        from . import poster
+
+        checks["poster_px"] = list(poster.render("http://127.0.0.1/c", ("DearMoments", "1234")).size)
+
         # real Windows printing, to a PDF file
         if sys.platform == "win32":
             backend = make_backend("windows")

@@ -149,7 +149,34 @@ Top bar: event name, **Auto print / Approve first**, the product **new photos** 
 
 **Event folder contents** (`C:\DearMoments\events\<event>`): `originals/` (untouched camera files), `processed/` (one magnet each), `sheets/` (what was printed), `stallsync.db`.
 
-## 8. Products & sheets (sizes)
+## 8. Designs, fonts and your logo
+
+Open **Designs** in the dashboard. A design is the frame, words and decorations printed around the photo. **One design fits every size**: the same design works on 2×2, 2.5×3.5, 2×3 or 4×6 and keeps its shape.
+
+- **13 ready designs:** love doodles with a name, *Together is my favorite place to be* (maroon with gold confetti), *Together forever* wave, *Little joy* cloud and rainbow, wood polaroid with your text, red polaroid with a heart, classic white, black polaroid, happy birthday, wedding gold (Mr & Mrs + date), best friends, made with love (paper), heart window.
+- **Design for each size:** at the top of the page, choose a design for each size. New photos of that size get it, and photos not printed yet change too. Choose *No design* for the plain photo.
+- **One photo, its own design:** on a photo press **Edit → 🖼 Design**. Pick a design, type the **name** (for `{name}`) and any words. **Select several photos → 🖼 Design** gives them all the same design.
+- **Make or change a design:** press **✎ Edit** on a design, or **+ New design**. The preview shows exactly what prints, on any size and with any of your photos:
+  - *Basics:* name, background (one colour, two colours, light wood, paper, or a picture), a frame picture on top, and whether customers may choose it.
+  - *Photo:* where the photo goes (quick buttons: full photo, polaroid, even border, small window), round corners, rectangle / circle / heart shape, border and shadow.
+  - *Words:* any number of texts with font, colour, size, position, alignment, capitals, letter spacing, turn and shadow. Write `{name}`, `{event}` or `{date}`, and put a word between `*stars*` to give it a second font and colour (like *is my **favorite** place to be*). Tick *Can be changed per photo* so staff and customers can type their own words.
+  - *Decorations:* doodles around the photo (love, stars or flowers), confetti, hearts, sparkles, wave band, cloud, rainbow, swirl with heart, underline, box / border line, and any picture or sticker you upload.
+  - Bundled designs are never changed: saving one makes your own copy. **Save as a copy** makes variations.
+- **Upload a PNG frame:** a PNG with a see-through window (from Canva or Photoshop). Dear Moments finds the window and puts the photo there; add words on top if you like.
+- **Fonts:** 20 fonts are included (script, handwriting, bold and elegant styles, all free to use: see `web/fonts/LICENSES.txt`). **Add a font** takes any `.ttf` or `.otf` file you have the right to use.
+- **Logo between photos:** on **Print settings → Logo between photos**, switch it on to print your logo in every white gap between two photos on the sheet (for example the 2×2 sheets). Upload your own logo (a PNG with a see-through background) or use the Dear Moments heart, choose the size, the sizes that get it, and *also in the blank edge*. The logo needs room: set **Gap between photos** to 0.3–0.4 in with *Set for ticked sizes* (0.1 in gives a tiny logo). The sheet previews show it.
+
+## 9. Customers send photos from their own phone
+
+On **Phones & cameras → Customers** you get a QR code (and a Wi-Fi QR if you type the stall Wi-Fi name and password). Customers scan it, then on their phone:
+
+1. type their name, choose a size and a design (and the words, for designs with editable text),
+2. pick photos from their **gallery** and how many magnets of each, with a 👀 preview in the design,
+3. press **Send**. They get order numbers to show at the counter.
+
+The photos arrive in **Live photos** in a second, marked **👤 name ×copies**, with their design and words, ready for you to approve and print. In Auto print mode they still wait for you unless you tick *Print their photos without my OK*. Choose which sizes they see, the title and the message after sending. **⬇ Poster (A4)** and **🖨 Print poster** give a ready poster with both QR codes and your prices for the stall table. The customer page needs no PIN and only lets customers send photos; switch it **off** whenever you like.
+
+## 10. Products & sheets (sizes)
 
 Every product is one magnet or print size, printed as the plain photo on a **white sheet** (no colours, frames or text unless you switch them on).
 
@@ -171,7 +198,7 @@ Every product is one magnet or print size, printed as the plain photo on a **whi
 
 Other settings: colour style (natural, indoor, outdoor, warm, vivid, black and white) with brightness, contrast and colour sliders. Press **Apply to photos not printed yet** after changing them.
 
-## 9. Why it is fast
+## 11. Why it is fast
 
 - Nothing is polled: each photo is handled the moment it lands (folder events, FTP callback, upload).
 - Phones shrink photos to 2400 px before sending. A 2×3 magnet only needs 600×900 px.
@@ -179,7 +206,7 @@ Other settings: colour style (natural, indoor, outdoor, warm, vivid, black and w
 - 3 photos are processed in parallel, and frames stay in memory.
 - In tests, hot folder → finished sheet takes about **0.7 s plus the batch wait**.
 
-## 10. Troubleshooting
+## 12. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -220,6 +247,7 @@ Code layout: `stallsync/layout.py` (sheet presets and auto arrange), `imaging.py
 
 ## Version history
 
+- **3.3:** designs: 13 ready designs (love doodles with a name, Together maroon, Together forever wave, Little joy, wood and red polaroids and more), a design editor (words with `{name}` and accent fonts, photo window and shape, backgrounds, doodles, confetti, hearts, waves, clouds, rainbows, stickers), PNG frame upload, a design per size, per photo or for many photos; 20 bundled fonts plus font upload; your logo in the white gaps between photos (optional, per size); a customer QR page where customers send photos from their gallery with their name, size, design and number of magnets; a printable A4 poster with the QR codes.
 - **3.2:** sheet preview for every size (tab per size; follows the size you just added); full sheets wait for **Print** and extra photos go to the next sheet, each with its own preview and Print button; sheet previews with remove/print/clear on the Print queue page; phone camera: choose the frame size (any stall size, which also sets the print size, or a custom size in in/cm/mm) and the keyboard no longer pops up after a shot.
 
 - **3.1.1:** fix: after updating, the app window could keep the old 3.0 screen files and stop working ("Connecting…", repeated errors); clearer logo placement; tidier toolbar on smaller laptop screens.

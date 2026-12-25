@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS photos (
     product TEXT,
     crop TEXT,              -- JSON [x, y, w, h] 0..1 of the rotated original, null = auto
     adjust TEXT,            -- JSON colour look for this photo, null = the event's default look
+    design TEXT,            -- design id, '' or null = the product's design, 'none' = no design
+    texts TEXT,             -- JSON {text id: words} for this photo's design
+    name TEXT,              -- customer name (fills {name})
+    wanted INTEGER,         -- pieces the customer asked for
     prints INTEGER DEFAULT 0,
     created REAL,
     processed_at REAL,
@@ -64,6 +68,9 @@ class DB:
             pcols = {r[1] for r in self.conn.execute("PRAGMA table_info(photos)")}
             if "adjust" not in pcols:  # v3.1: colour look per photo
                 self.conn.execute("ALTER TABLE photos ADD COLUMN adjust TEXT")
+            for col, kind in (("design", "TEXT"), ("texts", "TEXT"), ("name", "TEXT"), ("wanted", "INTEGER")):
+                if col not in pcols:  # v3.3: designs and customer orders
+                    self.conn.execute(f"ALTER TABLE photos ADD COLUMN {col} {kind}")
         if self.meta("event_start") is None:
             self.set_meta("event_start", str(time.time()))
 
@@ -112,7 +119,7 @@ class DB:
     @staticmethod
     def _decode(r: dict | None) -> dict | None:
         if r:
-            for k in ("crop", "adjust"):
+            for k in ("crop", "adjust", "texts"):
                 if r.get(k):
                     try:
                         r[k] = json.loads(r[k])
@@ -124,7 +131,7 @@ class DB:
         return self._decode(self.one("SELECT * FROM photos WHERE id=?", (pid,)))
 
     def update_photo(self, pid: int, **fields) -> None:
-        for k in ("crop", "adjust"):
+        for k in ("crop", "adjust", "texts"):
             if k in fields and fields[k] is not None and not isinstance(fields[k], str):
                 fields[k] = json.dumps(fields[k])
         cols = ", ".join(f"{k}=?" for k in fields)

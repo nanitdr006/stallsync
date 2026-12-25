@@ -19,7 +19,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, imaging
+from . import __version__, designs, imaging
 from .config import CROP_MODES, PRESETS, ConfigError, normalize_product, product_problems, resource_dir
 from .layout import compute_layout, preset_list
 from .ingest import safe_name
@@ -31,8 +31,8 @@ MAX_UPLOAD = 60 * 1024 * 1024
 NO_CACHE = {"Cache-Control": "no-store"}
 COOKIE = "stallsync_auth"
 # reachable without the dashboard PIN (phones / customers)
-PUBLIC_EXACT = {"/up", "/api/upload", "/api/upload/config", "/login", "/favicon.ico", "/icon.png", "/api/ping"}
-PUBLIC_PREFIX = ("/static/",)
+PUBLIC_EXACT = {"/up", "/c", "/api/upload", "/api/upload/config", "/login", "/favicon.ico", "/icon.png", "/api/ping"}
+PUBLIC_PREFIX = ("/static/", "/api/customer/")
 
 LOGIN_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><link rel="icon" href="/icon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Dear Moments - PIN</title>
@@ -155,6 +155,10 @@ def create_app(hub) -> FastAPI:
     async def upload_page():
         return page((web / "upload.html").read_text(encoding="utf-8"))
 
+    @app.get("/c", response_class=HTMLResponse)
+    async def customer_page():
+        return page((web / "customer.html").read_text(encoding="utf-8"))
+
     # ---- state ----------------------------------------------------------
     def settings_payload() -> dict:
         return {
@@ -170,7 +174,8 @@ def create_app(hub) -> FastAPI:
             lay = compute_layout(v)
             out[k] = {"label": v.get("label", k), "size_in": v.get("size_in"), "price": v.get("price", 0),
                       "slots": lay["count"], "sheet": v["sheet"].get("preset"), "sheet_in": lay["sheet_in"],
-                      "piece_in": lay["piece_in"], "cells": lay["cells"]}
+                      "piece_in": lay["piece_in"], "cells": lay["cells"], "design": v.get("design") or "",
+                      "photo_aspect": piece_photo_aspect(k, v)}
         return out
 
     @app.get("/api/state")
@@ -273,14 +278,23 @@ def create_app(hub) -> FastAPI:
                 "frames": [frame_info(k) for k in (cfg.get("products") or {})],
                 "active_product": cfg.get("active_product")}
 
+    def piece_photo_aspect(pid: str, p: dict, design_id: str | None = None) -> float:
+        """Width/height of the photo part of a piece (its design's window, or the photo area)."""
+        did = design_id if design_id is not None else (p.get("design") or "")
+        dz = designs.get_design(did) if did and did != "none" else None
+        pw, ph = (float(v) for v in p["size_in"])
+        if dz:
+            return designs.photo_aspect(dz, pw, ph)
+        b = float(p.get("border_in") or 0)
+        w, h = max(0.1, pw - 2 * b), max(0.1, ph - 2 * b)
+        area = p.get("photo_area") or [0, 0, 1, 1]
+        return (w * area[2]) / (h * area[3])
+
     def frame_info(pid: str | None = None) -> dict:
         """Shape of the photo on a product (default: the active one), for the camera's guide frame."""
         p = cfg.product(pid) if pid else cfg.product()
-        b = float(p.get("border_in") or 0)
-        w, h = (max(0.1, float(v) - 2 * b) for v in p["size_in"])
-        area = p.get("photo_area") or [0, 0, 1, 1]
         return {"id": p.get("id") or pid or cfg.get("active_product"),
-                "aspect": (w * area[2]) / (h * area[3]), "label": p.get("label", ""), "size_in": p.get("size_in"),
+                "aspect": piece_photo_aspect(p["id"], p), "label": p.get("label", ""), "size_in": p.get("size_in"),
                 "match_orientation": bool(p.get("match_orientation", True))}
 
     # ---- photo actions ---------------------------------------------------
@@ -346,7 +360,7 @@ def create_app(hub) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/photos/{pid}/look.jpg")
-    async def photo_look(pid: int, adj: str = "", size: int = 640):
+    async def photo_look(pid: int, adj: str = "", size: int = 640, design: str | None = None, texts: str = "", name: str | None = None):
         """The finished piece with a colour look applied (small; for the photo editor)."""
         import json as _json
 
@@ -364,9 +378,22 @@ def create_app(hub) -> FastAPI:
         small = dict(product)
         small["dpi"] = max(40, min(int(product["dpi"]), int(max(120, min(size, 1000)) / max(product["size_in"]))))
 
+        q = dict(p)
+        if design is not None:
+            q["design"] = design
+        if name is not None:
+            q["name"] = name
+        if texts:
+            try:
+                q["texts"] = clean_texts(_json.loads(texts))
+            except ValueError:
+                raise HTTPException(400, "bad texts")
+        dz = hub.ingestor.design_for(q, product)
+
         def render() -> bytes:
             img = imaging.process_photo(Path(p["orig_path"]), small, look, cfg.get("event", {}),
-                                        cfg.path.resolve().parent, manual_crop=p.get("crop"))
+                                        cfg.path.resolve().parent, manual_crop=p.get("crop"), design=dz,
+                                        values={"name": q.get("name") or "", "texts": q.get("texts") or {}})
             buf = io.BytesIO()
             img.save(buf, "JPEG", quality=85)
             return buf.getvalue()
@@ -382,11 +409,24 @@ def create_app(hub) -> FastAPI:
         ids = [int(i) for i in (body.get("ids") or [])][:500]
         return [p for p in (hub.db.photo(i) for i in ids) if p]
 
+    def clean_texts(t) -> dict:
+        if not isinstance(t, dict):
+            return {}
+        return {str(k)[:12]: str(v)[:120] for k, v in list(t.items())[:8] if v is not None}
+
+    def clean_design_id(v) -> str:
+        v = str(v or "")
+        if v in ("", "none") or designs.get_design(v):
+            return v
+        raise HTTPException(400, "unknown design")
+
     @app.post("/api/photos/adjust")
     async def photos_adjust(body: dict):
         """Colour look for one photo, the selected photos or all waiting photos.
-        adjust = null goes back to the event's default look. make_default also saves it for new photos."""
+        adjust = null goes back to the event's default look. make_default also saves it for new photos.
+        Optional: design ('' = the size's design, 'none', or a design id), texts {id: words}, name."""
         look = imaging.clean_adjust(body.get("adjust"))
+        keep_look = body.get("keep_look") is True  # only change the design
         if body.get("make_default") and look is not None:
             await run_in_threadpool(cfg.update, {"adjust": look})
             bus.publish("settings", settings=settings_payload())
@@ -400,9 +440,22 @@ def create_app(hub) -> FastAPI:
                     raise HTTPException(400, "crop must be [x, y, w, h] between 0 and 1")
                 crop = [float(v) for v in crop]
             hub.db.update_photo(photos[0]["id"], crop=crop)
+        extra = {}
+        if "design" in body:
+            extra["design"] = clean_design_id(body.get("design"))
+        if "texts" in body:
+            extra["texts"] = clean_texts(body.get("texts"))
+        if "name" in body:
+            extra["name"] = str(body.get("name") or "")[:60]
         n = 0
         for p in photos:
-            hub.db.update_photo(p["id"], adjust=look)
+            fields = dict(extra)
+            if "design" in fields and fields["design"] != (p.get("design") or "") and "crop" not in body:
+                fields["crop"] = None  # the photo window has another shape now
+            if not keep_look:
+                fields["adjust"] = look
+            if fields:
+                hub.db.update_photo(p["id"], **fields)
             if p["status"] == "error":
                 hub.db.update_photo(p["id"], status="ready")
             hub.ingestor.reprocess(p["id"], print_copies=copies)
@@ -746,6 +799,332 @@ def create_app(hub) -> FastAPI:
         buf = io.BytesIO()
         img.save(buf, "PNG")
         return Response(buf.getvalue(), media_type="image/png", headers=NO_CACHE)
+
+    # ---- designs, fonts and pictures ------------------------------------
+    def design_catalog() -> dict:
+        return {"designs": designs.list_designs(), "fonts": designs.font_list(), "assets": designs.asset_list(),
+                "decor_types": list(designs.DECOR_TYPES)}
+
+    def piece_in(product_id: str | None) -> tuple[float, float]:
+        try:
+            p = cfg.product(product_id) if product_id else cfg.product()
+        except KeyError:
+            p = cfg.product()
+        return tuple(float(v) for v in p["size_in"])  # type: ignore[return-value]
+
+    @app.get("/api/designs")
+    async def designs_list():
+        return await run_in_threadpool(design_catalog)
+
+    @app.post("/api/designs")
+    async def designs_save(body: dict):
+        d = await run_in_threadpool(designs.save_design, body)
+        bus.publish("designs", **design_catalog())
+        reprocess_design_users(d["id"])
+        return d
+
+    @app.delete("/api/designs/{did}")
+    async def designs_delete(did: str):
+        used = [k for k, v in (cfg.get("products") or {}).items() if v.get("design") == did]
+        if used:
+            raise HTTPException(409, "This design is used by: " + ", ".join(cfg.get("products")[k]["label"] for k in used)
+                                + ". Choose another design for those sizes first.")
+        try:
+            designs.delete_design(did)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        bus.publish("designs", **design_catalog())
+        return {"ok": True}
+
+    def reprocess_design_users(did: str) -> int:
+        """After a design is edited, photos not printed yet that use it get the new look."""
+        n = 0
+        prods = {k for k, v in (cfg.get("products") or {}).items() if v.get("design") == did}
+        for p in hub.db.photos(limit=3000):
+            uses = p.get("design") == did or (not p.get("design") and p.get("product") in prods)
+            if uses and p["status"] in ("ready", "error") and not p.get("prints"):
+                hub.db.update_photo(p["id"], status="ready")
+                hub.ingestor.reprocess(p["id"])
+                n += 1
+        return n
+
+    @app.post("/api/designs/preview.jpg")
+    async def designs_preview(body: dict):
+        """Live preview while editing: the design on one piece, with a photo or the sample picture."""
+        d = designs.clean_design(body.get("design") or {})
+        size = piece_in(body.get("product"))
+        photo = None
+        pid = body.get("photo_id")
+        if pid:
+            p = hub.db.photo(int(pid))
+            src = p and (p.get("orig_path"))
+            if src and Path(src).exists():
+                photo = await run_in_threadpool(imaging.open_oriented, Path(src), 1400)
+        values = {"name": str(body.get("name") or ""), "texts": clean_texts(body.get("texts") or {}),
+                  "event": cfg.get("event.name") or "", "date": cfg.get("event.date_text") or ""}
+        mx = max(200, min(int(body.get("max_px") or 700), 1400))
+        data = await run_in_threadpool(designs.preview_jpeg, d, size, photo, values, mx)
+        return Response(data, media_type="image/jpeg", headers=NO_CACHE)
+
+    @app.get("/api/designs/{did}/thumb.jpg")
+    @app.get("/api/customer/thumb/{did}.jpg")
+    async def design_thumb(did: str, product: str = "", px: int = 360):
+        data = await run_in_threadpool(designs.thumb, did, piece_in(product or None), max(120, min(px, 800)))
+        if data is None:
+            raise HTTPException(404, "design not found")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+
+    @app.post("/api/designs/apply")
+    async def designs_apply(body: dict):
+        """Use a design for every photo of a size ('' = no design)."""
+        prod = str(body.get("product", ""))
+        if prod not in (cfg.get("products") or {}):
+            raise HTTPException(400, "unknown product")
+        did = clean_design_id(body.get("design"))
+        if did == "none":
+            did = ""
+        await run_in_threadpool(cfg.update, {"products": {prod: {"design": did}}})
+        n = 0
+        for p in hub.db.photos(limit=3000):
+            if p.get("product") == prod and not p.get("design") and p["status"] in ("ready", "error") and not p.get("prints"):
+                hub.db.update_photo(p["id"], status="ready", crop=None)
+                hub.ingestor.reprocess(p["id"])
+                n += 1
+        bus.publish("settings", settings=settings_payload())
+        return {"ok": True, "updated": n}
+
+    @app.post("/api/designs/frame")
+    async def designs_from_frame(file: UploadFile = File(...), name: str = Form("")):
+        """A PNG frame with a see-through hole becomes a design (the photo shows through the hole)."""
+        data = await file.read()
+        try:
+            ref = designs.save_asset(file.filename or "frame.png", data)
+            d = await run_in_threadpool(designs.design_from_overlay, name or Path(file.filename or "My frame").stem, ref)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        bus.publish("designs", **design_catalog())
+        return d
+
+    @app.post("/api/designs/assets")
+    async def designs_asset(file: UploadFile = File(...)):
+        data = await file.read()
+        if len(data) > 25 * 1024 * 1024:
+            raise HTTPException(400, "picture too big")
+        try:
+            ref = designs.save_asset(file.filename or "picture.png", data)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ref": ref, "assets": designs.asset_list()}
+
+    @app.get("/api/designs/asset")
+    async def designs_asset_file(ref: str):
+        p = designs.asset_path(ref)
+        if not p:
+            raise HTTPException(404, "picture not found")
+        return FileResponse(p)
+
+    @app.get("/api/fonts/{name}")
+    async def font_file(name: str):
+        p = designs.font_path(name)
+        if not p:
+            raise HTTPException(404, "font not found")
+        return FileResponse(p, media_type="font/ttf", headers={"Cache-Control": "max-age=86400"})
+
+    @app.post("/api/fonts")
+    async def font_upload(file: UploadFile = File(...)):
+        data = await file.read()
+        if len(data) > 20 * 1024 * 1024:
+            raise HTTPException(400, "font file too big")
+        try:
+            fid = await run_in_threadpool(designs.save_font, file.filename or "", data)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"id": fid, "fonts": designs.font_list()}
+
+    @app.delete("/api/fonts/{name}")
+    async def font_delete(name: str):
+        try:
+            designs.delete_font(name)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"fonts": designs.font_list()}
+
+    @app.post("/api/print/gap_logo")
+    async def gap_logo_upload(file: UploadFile = File(...)):
+        """Your own logo for the gaps between pieces."""
+        data = await file.read()
+        try:
+            ref = designs.save_asset(file.filename or "logo.png", data)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        await run_in_threadpool(cfg.update, {"print": {"gap_logo": {"image": ref}}})
+        bus.publish("settings", settings=settings_payload())
+        hub.queue.publish_state()
+        return {"ref": ref}
+
+    # ---- customers: QR page to send photos from the gallery ------------------
+    def customer_products() -> list[dict]:
+        allowed = cfg.get("customer.products") or []
+        out = []
+        for k, v in (cfg.get("products") or {}).items():
+            if allowed and k not in allowed:
+                continue
+            out.append({"id": k, "label": v.get("label", k), "size_in": v.get("size_in"), "price": v.get("price", 0),
+                        "design": v.get("design") or "", "aspect": piece_photo_aspect(k, v)})
+        return out
+
+    def customer_designs() -> list[dict]:
+        allowed = cfg.get("customer.designs") or []
+        out = []
+        for d in designs.list_designs():
+            if (allowed and d["id"] not in allowed) or (not allowed and not d.get("customer", True)):
+                continue
+            out.append({"id": d["id"], "name": d["name"], "tags": d.get("tags", []),
+                        "texts": [{"id": t["id"], "label": t["label"], "placeholder": t["placeholder"],
+                                   "name_field": "{name}" in t["content"], "content": t["content"]}
+                                  for t in d["texts"] if t.get("editable", True)]})
+        return out
+
+    @app.get("/api/customer/config")
+    async def customer_config():
+        c = cfg.get("customer") or {}
+        return {"enabled": bool(c.get("enabled", True)) and bool(cfg.get("sources.upload.enabled", True)),
+                "title": c.get("title") or "Send your photos", "message": c.get("message") or "",
+                "ask_name": bool(c.get("ask_name", True)), "event": cfg.get("event.name") or "",
+                "products": customer_products(), "designs": customer_designs(),
+                "allow_no_design": bool(c.get("allow_no_design", True)),
+                "max_photos": int(c.get("max_photos", 20) or 20), "max_copies": int(c.get("max_copies", 10) or 10),
+                "currency": cfg.get("report.currency") or "",
+                "active_product": cfg.get("active_product"),
+                "max_side": int(cfg.get("sources.upload.max_side", 2400)),
+                "quality": float(cfg.get("sources.upload.jpeg_quality", 90)) / 100}
+
+    @app.post("/api/customer/upload")
+    async def customer_upload(file: UploadFile = File(...), name: str = Form(""), product: str = Form(""),
+                              design: str = Form(""), texts: str = Form(""), copies: int = Form(1), order: str = Form("")):
+        import json as _json
+
+        c = cfg.get("customer") or {}
+        if not c.get("enabled", True) or not cfg.get("sources.upload.enabled", True):
+            raise HTTPException(403, "Sending photos is turned off at this stall")
+        allowed = {p["id"] for p in customer_products()}
+        if product not in allowed:
+            product = cfg.get("active_product") if cfg.get("active_product") in allowed else next(iter(allowed), "")
+        okd = {d["id"] for d in customer_designs()}
+        if design and design != "none" and design not in okd:
+            design = ""
+        if design == "none" and not c.get("allow_no_design", True):
+            design = ""
+        try:
+            tx = clean_texts(_json.loads(texts)) if texts else {}
+        except ValueError:
+            tx = {}
+        data = await file.read()
+        if len(data) > MAX_UPLOAD:
+            raise HTTPException(413, "file too big")
+        fname = file.filename or "photo.jpg"
+        if not hub.ingestor.accepts(fname):
+            if (file.content_type or "").lower().startswith("image/"):
+                fname = Path(fname).stem + ".jpg"
+            else:
+                raise HTTPException(400, "not a photo")
+        who = safe_name(name, 24) or "customer"
+        extra = {"name": str(name or "")[:60], "wanted": max(1, min(int(copies or 1), int(c.get("max_copies", 10) or 10))),
+                 "design": design, "texts": tx}
+
+        def go():
+            with hub.lock:
+                return hub.ingestor.submit_bytes(data, "customer:" + who, fname, product, extra)
+
+        pid, new = await run_in_threadpool(go)
+        if new:
+            bus.publish("alert", level="info", message=f"New photo from {name or 'a customer'} (#{pid})")
+        return {"ok": True, "id": pid, "duplicate": not new}
+
+    @app.post("/api/customer/preview")
+    async def customer_preview(file: UploadFile = File(...), product: str = Form(""), design: str = Form(""),
+                               texts: str = Form(""), name: str = Form("")):
+        """The customer's own photo in the chosen design (small), before they send it."""
+        import json as _json
+
+        okd = {d["id"] for d in customer_designs()}
+        data = await file.read()
+        if len(data) > 15 * 1024 * 1024:
+            raise HTTPException(413, "photo too big for a preview")
+        try:
+            tx = clean_texts(_json.loads(texts)) if texts else {}
+        except ValueError:
+            tx = {}
+        allowed = {p["id"]: p for p in customer_products()}
+        prod = product if product in allowed else next(iter(allowed), None)
+        if not prod:
+            raise HTTPException(400, "no sizes")
+        dz = designs.get_design(design) if design in okd else None
+        if not dz:
+            pdes = cfg.product(prod).get("design") or ""
+            dz = designs.get_design(pdes) if pdes and design != "none" else None
+
+        def go() -> bytes:
+            src = imaging.open_oriented(io.BytesIO(data), 1000)
+            size = piece_in(prod)
+            if dz is None:
+                w, h = size
+                ratio = w / h
+                if (src.width > src.height) != (w > h) and w != h and cfg.product(prod).get("match_orientation"):
+                    ratio = 1 / ratio
+                box = imaging.crop_box(src.width, src.height, ratio, (0.5, 0.45))
+                im = src.crop(box)
+                im.thumbnail((600, 600))
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=85)
+                return buf.getvalue()
+            return designs.preview_jpeg(dz, size, src, {"name": name[:60], "texts": tx, "event": cfg.get("event.name") or "",
+                                                         "date": cfg.get("event.date_text") or ""}, 600)
+
+        try:
+            out = await run_in_threadpool(go)
+        except Exception:  # noqa: BLE001
+            raise HTTPException(400, "This photo could not be read")
+        return Response(out, media_type="image/jpeg", headers=NO_CACHE)
+
+    @app.get("/api/poster.png")
+    async def poster_png():
+        return Response(await run_in_threadpool(poster_bytes, "PNG"), media_type="image/png", headers=NO_CACHE)
+
+    def poster_image():
+        from . import poster
+
+        cur = cfg.get("report.currency") or ""
+        prices = [(v.get("label", k), f"{cur}{v.get('price')}") for k, v in (cfg.get("products") or {}).items()
+                  if v.get("price") and (not cfg.get("customer.products") or k in cfg.get("customer.products"))]
+        wifi = (cfg.get("network.wifi_ssid") or "", cfg.get("network.wifi_password") or "")
+        return poster.render(hub.urls()["customer"], wifi if wifi[0] else None, cfg.get("customer.poster_title") or "",
+                             cfg.get("event.name") or "", prices)
+
+    def poster_bytes(fmt: str) -> bytes:
+        buf = io.BytesIO()
+        poster_image().save(buf, fmt, dpi=(150, 150))
+        return buf.getvalue()
+
+    @app.post("/api/poster/print")
+    async def poster_print(body: dict | None = None):
+        printer = str((body or {}).get("printer") or (cfg.get("print.printers") or [""])[0])
+
+        def go():
+            path = hub.dirs["sheets"] / "customer_poster.png"
+            poster_image().save(path, "PNG", dpi=(150, 150))
+            hub.queue.backend().print_image(path, printer, "Dear Moments poster", "fit",
+                                            paper={"preset": "A4", "code": 9, "w_in": 8.27, "h_in": 11.69})
+
+        try:
+            await run_in_threadpool(go)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(500, f"Could not print the poster: {e}")
+        return {"ok": True}
+
+    @app.get("/qr/customer.png")
+    async def qr_customer():
+        return qr_png(hub.urls()["customer"])
 
     @app.get("/qr/upload.png")
     async def qr_upload():

@@ -34,6 +34,10 @@ class Hub:
         self.ftp = None
         self.ftp_incoming = cfg.path.resolve().parent / "ftp_incoming"
         self.updater = None  # set by main()
+        from . import designs
+        from .config import resource_dir
+
+        designs.configure(cfg.path.resolve().parent, resource_dir())  # designs, fonts, pictures
         self._ensure_sample_templates()
         self._open_event()
 
@@ -113,6 +117,7 @@ class Hub:
             "ips": ips,
             "dashboard": f"http://{ips[0]}:{port}/",
             "upload": f"http://{ips[0]}:{port}/up",
+            "customer": f"http://{ips[0]}:{port}/c",
             "camera": (f"https://{ips[0]}:{self.cfg.get('server.https_port')}/up#camera"
                        if self.cfg.get("server.https_port") else ""),
             "local": f"http://127.0.0.1:{port}/",
