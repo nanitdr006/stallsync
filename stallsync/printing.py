@@ -41,7 +41,7 @@ class FolderBackend:
         return caps_empty()
 
     def print_image(self, path: Path, printer: str, title: str, scale: str, paper: dict | None = None,
-                    output: str | None = None, options: dict | None = None) -> None:
+                    output: str | None = None, options: dict | None = None, image=None) -> None:
         log.info("folder backend: sheet saved at %s (not printed)", path)
 
 
@@ -77,7 +77,7 @@ class CupsBackend:
         return caps_empty()
 
     def print_image(self, path: Path, printer: str, title: str, scale: str, paper: dict | None = None,
-                    output: str | None = None, options: dict | None = None) -> None:
+                    output: str | None = None, options: dict | None = None, image=None) -> None:
         options = options or {}
         cmd = ["lp", "-t", title]
         q = {"high": "5", "normal": "4", "low": "3", "draft": "3"}.get(str(options.get("quality") or ""))
@@ -265,7 +265,7 @@ class WindowsBackend:
         subprocess.Popen(["rundll32.exe", "printui.dll,PrintUIEntry", "/e", "/n", name])
 
     def print_image(self, path: Path, printer: str, title: str, scale: str, paper: dict | None = None,
-                    output: str | None = None, options: dict | None = None) -> None:
+                    output: str | None = None, options: dict | None = None, image=None) -> None:
         import win32con
         import win32gui
         import win32ui
@@ -274,8 +274,11 @@ class WindowsBackend:
         name = printer or self.default_printer()
         if not name:
             raise PrinterError("No printer selected and no Windows default printer")
-        img = Image.open(path)
-        img.load()
+        if image is not None:  # the sheet straight from memory: no reading back from disk
+            img = image
+        else:
+            img = Image.open(path)
+            img.load()
         hdc = None
         try:
             try:
@@ -313,7 +316,16 @@ class WindowsBackend:
             else:
                 hdc.StartDoc(title)
             hdc.StartPage()
-            ImageWin.Dib(img.convert("RGB")).draw(hdc.GetHandleOutput(), (x, y, x + w, y + h))
+            out_hdc = hdc.GetHandleOutput()
+            try:  # photo-quality scaling to the printer's dots (Windows' default mode drops detail)
+                import ctypes
+
+                gdi = ctypes.windll.gdi32
+                gdi.SetStretchBltMode(out_hdc, 4)  # HALFTONE
+                gdi.SetBrushOrgEx(out_hdc, 0, 0, None)
+            except Exception:  # noqa: BLE001
+                pass
+            ImageWin.Dib(img if img.mode == "RGB" else img.convert("RGB")).draw(out_hdc, (x, y, x + w, y + h))
             hdc.EndPage()
             hdc.EndDoc()
         except PrinterError:

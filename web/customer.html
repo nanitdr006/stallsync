@@ -249,12 +249,16 @@ $("#send").onclick = async () => {
     for (let attempt = 0; attempt < 5 && !ok; attempt++) {
       try {
         const fd = new FormData();
-        const blob = it.blob || (it.blob = await shrink(it.file, CFG.max_side || 2400));
-        fd.append("file", blob, (it.file.name || "photo").replace(/\.[^.]+$/, "") + ".jpg");
+        // the original photo, untouched: printed at full quality
+        const blob = it.blob || (it.blob = CFG.max_side > 0 ? await shrink(it.file, CFG.max_side) : it.file);
+        const base = (it.file.name || "photo").replace(/\.[^.]+$/, "");
+        const ext = blob === it.file ? ((it.file.name || "").match(/\.[^.]+$/) || [".jpg"])[0] : ".jpg";
+        fd.append("file", blob, base + ext);
         fd.append("name", name); fd.append("product", ST.product); fd.append("design", ST.design);
         fd.append("texts", JSON.stringify(ST.texts)); fd.append("copies", it.copies);
         const r = await fetch("/api/customer/upload", { method: "POST", body: fd });
         if (r.status === 403) throw Object.assign(new Error("off"), { stop: true });
+        if (r.status === 429) { $("#send").textContent = "Busy, waiting…"; await sleep(30000); throw new Error("busy"); }
         if (!r.ok) throw new Error("HTTP " + r.status);
         it.id = (await r.json()).id; ok = true;
       } catch (e) {

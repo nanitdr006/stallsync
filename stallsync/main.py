@@ -39,6 +39,9 @@ class Hub:
         from .config import resource_dir
 
         designs.configure(cfg.path.resolve().parent, resource_dir())  # designs, fonts, pictures
+        from .internet import InternetLink
+
+        self.internet = InternetLink(self, cfg.path.resolve().parent / "tools")  # customers on mobile data
         self._ensure_sample_templates()
         self._open_event()
 
@@ -119,6 +122,7 @@ class Hub:
             "dashboard": f"http://{ips[0]}:{port}/",
             "upload": f"http://{ips[0]}:{port}/up",
             "customer": f"http://{ips[0]}:{port}/c",
+            "customer_internet": self.internet.public_url(),
             "camera": (f"https://{ips[0]}:{self.cfg.get('server.https_port')}/up#camera"
                        if self.cfg.get("server.https_port") else ""),
             "local": f"http://127.0.0.1:{port}/",
@@ -132,6 +136,7 @@ class Hub:
             self.ftp = start_ftp(self.cfg, self, self.ftp_incoming)
         except OSError as e:
             log.error("FTP server could not start (port %s busy?): %s", self.cfg.get("sources.ftp.port"), e)
+        self.internet.apply()
 
     def reload_ftp_users(self) -> None:
         from .ftp_server import reload_users
@@ -139,6 +144,10 @@ class Hub:
         reload_users(self.ftp, self.cfg, self.ftp_incoming)
 
     def stop(self) -> None:
+        try:
+            self.internet.shutdown()
+        except Exception:  # noqa: BLE001
+            pass
         if self.ftp:
             try:
                 self.ftp.close_all()

@@ -116,6 +116,22 @@ def smoke_test(result_path: str) -> int:
         sheet = Image.open(job["sheet_path"])
         checks["sheet_px"] = list(sheet.size)
         checks["sheet_pieces"] = len(job["photo_ids"])
+        pdf = hub.queue.sheet_pdf(job["id"])  # 3.4: every sheet as a PDF
+        checks["sheet_pdf_bytes"] = pdf.stat().st_size if pdf else 0
+        if not pdf or not pdf.read_bytes().startswith(b"%PDF"):
+            raise RuntimeError("sheet PDF missing")
+        # 3.4: the customers' internet server (127.0.0.1 only) shows their page and nothing else
+        from urllib.error import HTTPError
+
+        iport = hub.internet._ensure_server()
+        with urllib.request.urlopen(f"http://127.0.0.1:{iport}/c", timeout=5) as r:
+            page_ok = r.status == 200
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{iport}/api/settings", timeout=5)
+            hidden = False
+        except HTTPError as e:
+            hidden = e.code == 404
+        checks["internet_page"] = page_ok and hidden
 
         # 3.3: every bundled design renders with its bundled fonts, the customer page and the poster work
         from . import designs

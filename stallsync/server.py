@@ -48,9 +48,12 @@ LOGIN_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><link
 </form></body></html>"""
 
 
-def create_app(hub) -> FastAPI:
+def create_app(hub, public_only: bool = False) -> FastAPI:
     """`hub` is the running stallsync.main.Hub. Use hub.db / hub.queue / hub.ingestor
-    at call time: they are replaced when the operator switches events."""
+    at call time: they are replaced when the operator switches events.
+
+    public_only=True makes the app for the customers' internet link: it answers only the
+    customer page, its pictures and its upload, with limits per phone; everything else is 404."""
     cfg, bus = hub.cfg, hub.bus
 
     @contextlib.asynccontextmanager
@@ -200,6 +203,7 @@ def create_app(hub) -> FastAPI:
                     "users": list((cfg.get("sources.ftp.users") or {}).keys())},
             "hot_folders": [str(cfg.resolve(f)) for f in cfg.get("sources.hot_folders", [])],
             "wifi": bool(cfg.get("network.wifi_ssid")),
+            "internet": hub.internet.info(),
             "pin": bool(pin()),
             "update": hub.updater.public() if hub.updater else None,
             "data_dir": str(cfg.path.resolve().parent),
@@ -216,6 +220,31 @@ def create_app(hub) -> FastAPI:
         if not j or not j.get("sheet_path") or not Path(j["sheet_path"]).exists():
             raise HTTPException(404)
         return FileResponse(j["sheet_path"], headers=NO_CACHE)
+
+    def pdf_name(what: str) -> str:
+        ev = safe_name(cfg.get("event.name") or "", 40) or "event"
+        return f"DearMoments-{ev}-{what}.pdf"
+
+    @app.get("/api/jobs/{jid}/sheet.pdf")
+    async def job_pdf(jid: int):
+        """A printed (or failed) sheet as a PDF of its real paper size: same pixels that went to the printer."""
+        pdf = await run_in_threadpool(hub.queue.sheet_pdf, jid)
+        if not pdf:
+            raise HTTPException(404, "This sheet has no picture yet")
+        return FileResponse(pdf, media_type="application/pdf", filename=pdf_name(f"sheet-{jid}"), headers=NO_CACHE)
+
+    @app.get("/api/sheet/pdf")
+    async def waiting_pdf(product: str, sheet: int = 0):
+        """A sheet that is still filling, at full quality, as a PDF (nothing is printed)."""
+        if product not in (cfg.get("products") or {}):
+            raise HTTPException(404)
+        try:
+            data = await run_in_threadpool(hub.queue.pending_sheet_pdf, product, max(0, sheet))
+        except KeyError:
+            raise HTTPException(404, "This sheet is empty")
+        pid = safe_name(product, 30)
+        return Response(data, media_type="application/pdf", headers={
+            **NO_CACHE, "Content-Disposition": f'attachment; filename="{pdf_name(f"{pid}-waiting-{sheet + 1}")}"'})
 
     @app.get("/media/{kind}/{pid}")
     async def media(kind: str, pid: int):
@@ -269,8 +298,8 @@ def create_app(hub) -> FastAPI:
 
     @app.get("/api/upload/config")
     async def upload_config():
-        return {"max_side": int(cfg.get("sources.upload.max_side", 2400)),
-                "quality": float(cfg.get("sources.upload.jpeg_quality", 90)) / 100,
+        return {"max_side": int(cfg.get("sources.upload.max_side", 0) or 0),
+                "quality": float(cfg.get("sources.upload.jpeg_quality", 95)) / 100,
                 "event": cfg.get("event.name"),
                 "enabled": bool(cfg.get("sources.upload.enabled", True)),
                 "https_port": int(cfg.get("server.https_port", 8443) or 0),
@@ -628,6 +657,8 @@ def create_app(hub) -> FastAPI:
             hub.queue.restart_timers()
         if cfg.get("print.auto_print_full", False) and not full_was:
             hub.queue.print_full_sheets()
+        if "customer" in changes:
+            hub.internet.apply()
         bus.publish("settings", settings=settings_payload())
         resp = JSONResponse(settings_payload())
         if pin() and pin() != old_pin:
@@ -996,8 +1027,8 @@ def create_app(hub) -> FastAPI:
                 "max_photos": int(c.get("max_photos", 20) or 20), "max_copies": int(c.get("max_copies", 10) or 10),
                 "currency": cfg.get("report.currency") or "",
                 "active_product": cfg.get("active_product"),
-                "max_side": int(cfg.get("sources.upload.max_side", 2400)),
-                "quality": float(cfg.get("sources.upload.jpeg_quality", 90)) / 100}
+                "max_side": int(cfg.get("sources.upload.max_side", 0) or 0),
+                "quality": float(cfg.get("sources.upload.jpeg_quality", 95)) / 100}
 
     @app.post("/api/customer/upload")
     async def customer_upload(file: UploadFile = File(...), name: str = Form(""), product: str = Form(""),
@@ -1088,31 +1119,34 @@ def create_app(hub) -> FastAPI:
         return Response(out, media_type="image/jpeg", headers=NO_CACHE)
 
     @app.get("/api/poster.png")
-    async def poster_png():
-        return Response(await run_in_threadpool(poster_bytes, "PNG"), media_type="image/png", headers=NO_CACHE)
+    async def poster_png(link: str = ""):
+        return Response(await run_in_threadpool(poster_bytes, "PNG", link), media_type="image/png", headers=NO_CACHE)
 
-    def poster_image():
+    def poster_image(link: str = ""):
         from . import poster
 
         cur = cfg.get("report.currency") or ""
         prices = [(v.get("label", k), f"{cur}{v.get('price')}") for k, v in (cfg.get("products") or {}).items()
                   if v.get("price") and (not cfg.get("customer.products") or k in cfg.get("customer.products"))]
         wifi = (cfg.get("network.wifi_ssid") or "", cfg.get("network.wifi_password") or "")
-        return poster.render(hub.urls()["customer"], wifi if wifi[0] else None, cfg.get("customer.poster_title") or "",
-                             cfg.get("event.name") or "", prices)
+        url = customer_link(link)
+        on_net = url.startswith("https://") and url == hub.internet.public_url()
+        return poster.render(url, None if on_net or not wifi[0] else wifi, cfg.get("customer.poster_title") or "",
+                             cfg.get("event.name") or "", prices, internet=on_net)
 
-    def poster_bytes(fmt: str) -> bytes:
+    def poster_bytes(fmt: str, link: str = "") -> bytes:
         buf = io.BytesIO()
-        poster_image().save(buf, fmt, dpi=(150, 150))
+        poster_image(link).save(buf, fmt, dpi=(150, 150))
         return buf.getvalue()
 
     @app.post("/api/poster/print")
     async def poster_print(body: dict | None = None):
         printer = str((body or {}).get("printer") or (cfg.get("print.printers") or [""])[0])
+        link = str((body or {}).get("link") or "")
 
         def go():
             path = hub.dirs["sheets"] / "customer_poster.png"
-            poster_image().save(path, "PNG", dpi=(150, 150))
+            poster_image(link).save(path, "PNG", dpi=(150, 150))
             hub.queue.backend().print_image(path, printer, "Dear Moments poster", "fit",
                                             paper={"preset": "A4", "code": 9, "w_in": 8.27, "h_in": 11.69})
 
@@ -1122,9 +1156,40 @@ def create_app(hub) -> FastAPI:
             raise HTTPException(500, f"Could not print the poster: {e}")
         return {"ok": True}
 
+    def customer_link(link: str = "") -> str:
+        """The customer page address: the internet link when it is up (or asked for), else the stall Wi-Fi one."""
+        net = hub.internet.public_url()
+        if link == "wifi" or not net:
+            if link == "internet":
+                raise HTTPException(404, "The internet link is not on")
+            return hub.urls()["customer"]
+        return net
+
     @app.get("/qr/customer.png")
-    async def qr_customer():
-        return qr_png(hub.urls()["customer"])
+    async def qr_customer(link: str = "wifi"):
+        return qr_png(customer_link(link))
+
+    @app.get("/api/internet")
+    async def internet_info():
+        return hub.internet.info()
+
+    @app.post("/api/internet")
+    async def internet_set(body: dict):
+        """Switch the customers' internet link on/off and choose quick link or your own tunnel."""
+        cur = dict(cfg.get("customer.internet") or {})
+        for k in ("enabled", "mode", "token", "url"):
+            if k in body:
+                cur[k] = body[k]
+        cur["enabled"] = bool(cur.get("enabled"))
+        cur["mode"] = "token" if cur.get("mode") == "token" else "quick"
+        cur["token"] = str(cur.get("token") or "").strip()[:4000]
+        cur["url"] = re.sub(r"^https?://", "", str(cur.get("url") or "").strip()).strip("/")[:200]
+        if cur["enabled"] and cur["mode"] == "token" and not (cur["token"] and cur["url"]):
+            raise HTTPException(400, "For your own link, paste the tunnel token and its address")
+        await run_in_threadpool(cfg.update, {"customer": {"internet": cur}})
+        hub.internet.apply(force=bool(body.get("restart")))
+        bus.publish("settings", settings=settings_payload())
+        return hub.internet.info()
 
     @app.get("/qr/upload.png")
     async def qr_upload():
@@ -1163,5 +1228,28 @@ def create_app(hub) -> FastAPI:
             pass
         finally:
             bus.unsubscribe(q)
+
+    if public_only:
+        from .internet import RateLimit
+
+        limits = {"/api/customer/upload": RateLimit(80, 600), "/api/customer/preview": RateLimit(40, 600)}
+        any_req = RateLimit(900, 600)
+
+        @app.middleware("http")
+        async def public_filter(request: Request, call_next):
+            """Outermost: the internet sees the customer page and nothing else."""
+            path = request.url.path
+            who = request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
+            if path in ("/", "/index.html"):
+                return RedirectResponse("/c", status_code=302)
+            ok = (path in ("/c", "/favicon.ico", "/icon.png") or path.startswith("/api/customer/")
+                  or path.startswith("/static/brand/"))
+            if not ok:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            if not any_req.allow(who) or (path in limits and not limits[path].allow(who)):
+                return JSONResponse({"detail": "Too many photos at once. Please wait a few minutes."}, status_code=429)
+            resp = await call_next(request)
+            resp.headers["X-Robots-Tag"] = "noindex"
+            return resp
 
     return app

@@ -65,7 +65,7 @@ DEFAULT_PRODUCTS: dict = {
 }
 
 DEFAULTS: dict = {
-    "config_version": 3,
+    "config_version": 4,
     "event": {
         "name": "My Event",
         "folder": "events/my_event",
@@ -94,7 +94,7 @@ DEFAULTS: dict = {
             "passive_ports": [60000, 60050],
             "users": {"cam1": "1234"},
         },
-        "upload": {"enabled": True, "max_side": 2400, "jpeg_quality": 90},
+        "upload": {"enabled": True, "max_side": 0, "jpeg_quality": 95},  # 0 = phones send the original file
         "extensions": [".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"],
     },
     "active_product": "magnet_2_5x3_5_a4",
@@ -145,6 +145,9 @@ DEFAULTS: dict = {
         "max_photos": 20,
         "max_copies": 10,
         "auto_print": False,  # False = customer photos wait in Waiting until you press Print
+        # customers on their own mobile data: a public https link to the customer page only
+        # (needs internet on this laptop, e.g. a phone on USB tethering). See stallsync/internet.py
+        "internet": {"enabled": False, "mode": "quick", "token": "", "url": "", "port": 8091},
     },
     "processing": {"workers": 3},
 }
@@ -294,6 +297,13 @@ def migrate(raw: dict) -> bool:
             for k, v in DEFAULT_PRODUCTS.items():  # the new A4 products
                 prods.setdefault(k, copy.deepcopy(v))
         raw["config_version"] = 3
+        changed = True
+    if int(raw.get("config_version", 1) or 1) < 4:
+        # 3.4: phones and customers send their original photos; earlier versions shrank them to 2400 px
+        up = ((raw.get("sources") or {}).get("upload") or {})
+        if int(up.get("max_side", 0) or 0) == 2400:
+            up["max_side"] = 0
+        raw["config_version"] = 4
         changed = True
     return changed
 

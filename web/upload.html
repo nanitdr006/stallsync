@@ -156,7 +156,7 @@
 <script>
 "use strict";
 const $ = (s) => document.querySelector(s);
-let CFG = { max_side: 2400, quality: 0.9 };
+let CFG = { max_side: 0, quality: 0.95 };
 const items = []; // {key, blob, name, state, tries, el}
 let uploading = 0;
 const MAX_PARALLEL = 2;
@@ -188,13 +188,15 @@ async function loadConfig() {
 }
 function setConn(ok) { $("#dot").className = "dot " + (ok ? "ok" : "bad"); $("#conn").textContent = ok ? "Connected to stall" : "Not connected: join the stall Wi-Fi"; }
 
-/* shrink on the phone: a magnet needs ~1000 px, sending 12 MP wastes seconds */
+/* the original photo goes to the laptop untouched (full quality); only when "shrink on the phone"
+   is set in Settings (max_side > 0) is a big photo made smaller first */
 function shrink(file) {
+  if (!(CFG.max_side > 0)) return Promise.resolve(file);
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      const max = CFG.max_side || 2400;
+      const max = CFG.max_side;
       const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
       if (scale === 1 && file.type === "image/jpeg") { URL.revokeObjectURL(url); return resolve(file); }
       const c = document.createElement("canvas");
@@ -460,7 +462,7 @@ async function grab() {
   const x = c.getContext("2d");
   if (CAM.facing === "user") { x.translate(c.width, 0); x.scale(-1, 1); }  // selfie: save as seen
   x.drawImage(v, 0, 0);
-  return new Promise((res) => c.toBlob(res, "image/jpeg", 0.93));
+  return new Promise((res) => c.toBlob(res, "image/jpeg", 0.97));
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let actx; function beepC(f, ms) { try { actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = f; g.gain.value = 0.06; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + ms / 1000); } catch (e) {} }

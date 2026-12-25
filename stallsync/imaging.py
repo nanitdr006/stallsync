@@ -252,7 +252,9 @@ def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Pa
                   values: dict | None = None) -> Image.Image:
     """Return the finished print-ready image for one piece (magnet / photo)."""
     pw, ph = (inches_to_px(v, product["dpi"]) for v in product["size_in"])
-    im = open_oriented(src, need_px=2 * max(pw, ph))
+    # fast reduced JPEG decoding only when the photo has far more pixels than the print needs;
+    # a manual crop (zoom) decodes the full photo so no detail is lost
+    im = open_oriented(src, need_px=None if manual_crop else 2 * max(pw, ph))
 
     if design:  # a design draws the frame, texts and decorations around the photo
         from . import designs
@@ -303,12 +305,15 @@ def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Pa
     return canvas
 
 
+PRINT_JPEG_QUALITY = 100  # pieces and sheets keep every detail of the photo (no visible JPEG loss)
+
+
 def save_outputs(img: Image.Image, processed: Path, thumb: Path, dpi: int) -> None:
     processed.parent.mkdir(parents=True, exist_ok=True)
     thumb.parent.mkdir(parents=True, exist_ok=True)
     tag = f"{os.getpid()}-{threading.get_ident()}"  # each run its own temporary file
     tmp = processed.with_name(f"{processed.stem}.{tag}.tmp.jpg")
-    img.save(tmp, "JPEG", quality=95, dpi=(dpi, dpi), subsampling=0)
+    img.save(tmp, "JPEG", quality=PRINT_JPEG_QUALITY, dpi=(dpi, dpi), subsampling=0)
     replace_file(tmp, processed)
     t = img.copy()
     t.thumbnail((480, 480))

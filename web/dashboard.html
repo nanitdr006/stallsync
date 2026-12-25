@@ -350,8 +350,31 @@
           </div>
           <div class="field"><span>Sizes they can choose</span><div class="chips-check" id="cu_products"></div></div>
           <div class="row-btns"><button class="primary" id="cu_save">Save</button><div class="grow"></div>
-            <a class="btn soft" href="/api/poster.png" target="_blank" download="dear-moments-poster.png">⬇ Poster (A4)</a>
+            <a class="btn soft" id="cu_poster" href="/api/poster.png?link=wifi" target="_blank" download="dear-moments-poster.png">⬇ Poster (A4)</a>
             <button class="soft" id="cu_print">🖨 Print poster</button></div>
+        </div>
+      </div>
+      <div class="inet" id="inetBox">
+        <div class="inet-head"><h3>📶 From anywhere: customers on their own mobile data</h3><span class="status-pill" id="inetPill">Off</span><div class="grow"></div>
+          <label class="switch-row"><span class="switch"><input type="checkbox" id="in_on"><i></i></span><span>On</span></label></div>
+        <div class="inet-grid">
+          <div class="qr" id="inetQrBox" hidden><img id="inetQr" alt=""><span>Scan with mobile data</span></div>
+          <div class="inet-form">
+            <p class="muted small">Customers don't need to join your Wi-Fi: the QR opens a secure <b>https</b> link that works on mobile data. Their photos still come straight to this laptop. <b>This laptop needs internet</b> for it: connect a phone by <b>USB tethering</b> (or use venue Wi-Fi) and keep the stall Wi-Fi as it is. Only the customer page is on the internet; your dashboard, settings and other photos are not.</p>
+            <a class="url" id="inetUrl" target="_blank"></a>
+            <p class="small problem" id="inetErr" hidden></p>
+            <div class="progress" id="inetProg" hidden><i></i></div>
+            <div class="seg small" id="in_mode"><button data-m="quick" class="on">Free quick link</button><button data-m="token">My own Cloudflare link</button></div>
+            <p class="muted small" id="in_quick_help">No account needed. The link changes each time Dear Moments starts, so print the poster again at each event (one click). The first time, Dear Moments downloads Cloudflare's free link program (about 50 MB, needs internet).</p>
+            <div id="in_token_box" hidden>
+              <p class="muted small">The same link at every event, so a printed poster keeps working. In a free Cloudflare account: Zero Trust → Networks → Tunnels → Create a tunnel (cloudflared), add a public hostname (e.g. <code>photos.yourdomain.com</code>) with service <code>http://localhost:8091</code>, then copy the tunnel token here.</p>
+              <div class="field-row"><label class="field"><span>Tunnel token</span><input id="in_token" type="password" autocomplete="off" placeholder="eyJh…"></label>
+                <label class="field"><span>Its address</span><input id="in_url" placeholder="photos.yourdomain.com"></label></div>
+            </div>
+            <div class="row-btns"><button class="primary" id="in_save">Save</button><button class="soft" id="in_retry">↻ Reconnect</button><div class="grow"></div>
+              <a class="btn soft" id="in_poster" href="/api/poster.png?link=internet" target="_blank" download="dear-moments-poster-internet.png" hidden>⬇ Poster with this link</a>
+              <button class="soft" id="in_print" hidden>🖨 Print it</button></div>
+          </div>
         </div>
       </div>
     </div>
@@ -413,7 +436,7 @@
       <div class="panel">
         <h2><i class="ic c4"></i>Phones</h2>
         <div class="checks"><label><input type="checkbox" id="s_upload_on"> Phones can send photos with the upload page</label></div>
-        <label class="field"><span>Photo size from phones (longest side, px)</span><input id="s_maxside" type="number" min="800" max="6000" step="100"></label>
+        <label class="field"><span>Photos from phones</span><select id="s_maxside"><option value="0">Original photo, full quality (recommended)</option><option value="4000">Shrink to 4000 px (faster on slow Wi-Fi)</option><option value="3000">Shrink to 3000 px</option><option value="2400">Shrink to 2400 px (fastest)</option></select></label>
         <label class="field"><span>Wi-Fi name for the QR code (optional)</span><input id="s_wifi_ssid"></label>
         <label class="field"><span>Wi-Fi password</span><input id="s_wifi_pw"></label>
       </div>

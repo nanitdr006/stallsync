@@ -84,7 +84,7 @@ def test_v1_config_is_upgraded_and_backed_up(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(old))
     cfg = Config(path)
-    assert cfg.get("config_version") == 3
+    assert cfg.get("config_version") == 4
     assert cfg.get("print.printers") == ["Canon SELPHY"]
     p = cfg.get("products")["magnet_2x3"]
     assert p["template"] == "" and p["text"]["enabled"] is False  # plain photo on white now
@@ -93,7 +93,7 @@ def test_v1_config_is_upgraded_and_backed_up(tmp_path):
     assert set(DEFAULT_PRODUCTS) <= set(cfg.get("products"))  # new A4 products added
     assert cfg.get("active_product") == "magnet_2x3"  # operator's choice kept
     assert (tmp_path / "config.yaml.bak").exists()
-    assert Config(path).get("config_version") == 3  # stable on reload
+    assert Config(path).get("config_version") == 4  # stable on reload
 
 
 def test_missing_config_is_created(tmp_path):

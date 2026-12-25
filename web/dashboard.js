@@ -338,6 +338,7 @@ function sheetCardsHTML(pid, { emptyCard = true } = {}) {
       <div class="sc-stage"><div class="sc-img" style="aspect-ratio:${sw} / ${sh};width:min(100%, calc(var(--sc-h) * ${sw / sh}))"><img src="/api/sheet/preview.jpg?product=${encodeURIComponent(pid)}&sheet=${s}&k=${key}" alt="Sheet preview"><div class="sc-hits">${hits}</div></div></div>
       ${part.length ? "" : `<div class="muted small">Empty: ${slots} pieces of ${sizeText(prod.size_in)} fit. Press <b>Print</b> on a photo to add it.</div>`}
       <div class="sc-btns"><button class="primary" data-sheet-act="print" ${part.length ? "" : "disabled"}>${full ? "Print" : "Print now"}${n > 1 ? " sheet " + (s + 1) : ""}</button>
+        <a class="btn soft${part.length ? "" : " disabled"}" ${part.length ? `href="/api/sheet/pdf?product=${encodeURIComponent(pid)}&sheet=${s}" download` : ""} title="Download this sheet as a PDF without printing it">⬇ PDF</a>
         <button class="soft" data-sheet-act="clear" ${part.length ? "" : "disabled"} title="Take every photo off this sheet">Clear</button></div>
     </div>`;
   }
@@ -536,6 +537,7 @@ function renderJobs() {
       <span class="grow"><b>Sheet ${j.id}</b> <span class="muted">· ${j.photo_ids.length} piece(s) · ${esc(products()[j.product]?.label || j.product || "")}</span><br>
         <span class="small ${j.status === "error" ? "problem" : "muted"}">${j.status === "error" ? esc(j.error || "") : clock(j.finished || j.created)}${j.printer ? " · " + esc(j.printer) : ""}</span></span>
       <span class="status-pill ${cls[j.status] || ""}">${label[j.status] || j.status}</span>
+      ${j.sheet_path ? `<a class="btn soft pdf-btn" href="/api/jobs/${j.id}/sheet.pdf" download title="Download this sheet as a PDF (real paper size, full quality)">⬇ PDF</a>` : ""}
       ${j.status === "error" ? '<button data-act="retry" class="primary">Retry</button>' : ""}${j.status === "error" || j.status === "pending" ? '<button data-act="cancel" class="soft">Cancel</button>' : ""}
     </div>`).join("");
 }
@@ -1106,7 +1108,7 @@ async function openSettings() {
   const set = (id, v) => { const el = $("#" + id); if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? ""; };
   set("s_event_name", c.event.name); set("s_event_date", c.event.date_text); set("s_currency", c.report.currency);
   $("#s_look").innerHTML = lookText(c.adjust).map((t) => `<span>${esc(t)}</span>`).join("");
-  set("s_upload_on", c.sources.upload.enabled); set("s_maxside", c.sources.upload.max_side);
+  set("s_upload_on", c.sources.upload.enabled); set("s_maxside", [0, 2400, 3000, 4000].includes(+c.sources.upload.max_side) ? String(+c.sources.upload.max_side || 0) : "0");
   set("s_wifi_ssid", c.network.wifi_ssid); set("s_wifi_pw", c.network.wifi_password);
   set("s_pin", c.server.dashboard_pin); set("s_theme", document.documentElement.dataset.theme); set("s_sound", c.ui?.sound !== false);
   set("s_auto_update", c.update?.auto_check !== false);
@@ -1121,7 +1123,7 @@ $("#s_save").onclick = async () => {
   const changes = {
     event: { name: v("s_event_name"), date_text: v("s_event_date") },
     report: { currency: v("s_currency").trim() },
-    sources: { upload: { enabled: c("s_upload_on"), max_side: parseInt(v("s_maxside")) || 2400 } },
+    sources: { upload: { enabled: c("s_upload_on"), max_side: parseInt(v("s_maxside")) || 0 } },
     network: { wifi_ssid: v("s_wifi_ssid"), wifi_password: v("s_wifi_pw") },
     server: { dashboard_pin: v("s_pin").trim() },
     ui: { theme: v("s_theme"), sound: c("s_sound") },
@@ -1597,6 +1599,7 @@ function renderCustomerPanel() {
   $("#cuUrl").textContent = st.urls.customer || ""; $("#cuUrl").href = st.urls.customer || "#";
   $("#cuWifiBox").hidden = !st.wifi; $("#cuStep").textContent = st.wifi ? "2. " : "";
   if (st.wifi) { $("#cuQrWifi").src = "/qr/wifi.png?" + Date.now(); $("#cuWifiName").textContent = c.network.wifi_ssid || ""; }
+  renderInternet(st.internet);
   if (document.activeElement?.closest("#custPanel")) return;  // do not overwrite what is being typed
   $("#cu_on").checked = cu.enabled !== false; $("#cu_title").value = cu.title || ""; $("#cu_msg").value = cu.message || "";
   $("#cu_ssid").value = c.network.wifi_ssid || ""; $("#cu_pass").value = c.network.wifi_password || "";
@@ -1620,6 +1623,52 @@ $("#cu_print").onclick = async () => {
   try { await api("/api/poster/print", { json: {} }); toast("Poster sent to the printer (A4)", "info"); } catch (err) { toast(err.message); }
 };
 
+
+/* ---- customers on their own mobile data (internet link) ---- */
+const IN = { mode: "quick", info: null, url: "" };
+function renderInternet(info) {
+  if (!info) return;
+  IN.info = info;
+  const st = info.state, on = info.enabled;
+  const pill = $("#inetPill");
+  const text = { off: "Off", downloading: `Downloading ${Math.round((info.progress || 0) * 100)}%`, starting: "Connecting…", online: "Online", error: "Not connected" };
+  pill.textContent = on ? text[st] || st : "Off";
+  pill.className = "status-pill " + (!on ? "" : st === "online" ? "" : st === "error" ? "bad" : "warn");
+  if (!on) pill.className = "status-pill muted-pill";
+  $("#inetErr").hidden = !(on && info.error); $("#inetErr").textContent = info.error || "";
+  $("#inetProg").hidden = st !== "downloading"; $("#inetProg i").style.width = Math.round((info.progress || 0) * 100) + "%";
+  const live = st === "online" && info.url;
+  $("#inetQrBox").hidden = !live; $("#in_poster").hidden = $("#in_print").hidden = !live;
+  $("#inetUrl").textContent = live ? info.url : ""; $("#inetUrl").href = live ? info.url : "#";
+  if (live && IN.url !== info.url) { IN.url = info.url; $("#inetQr").src = "/qr/customer.png?link=internet&k=" + encodeURIComponent(info.url); }
+  if (document.activeElement?.closest("#inetBox")) return;
+  $("#in_on").checked = on;
+  setInMode(info.mode || "quick");
+  $("#in_url").value = info.own_url || "";
+  $("#in_token").placeholder = info.has_token ? "saved (paste a new one to change it)" : "eyJh…";
+}
+function setInMode(m) {
+  IN.mode = m;
+  $$("#in_mode button").forEach((b) => b.classList.toggle("on", b.dataset.m === m));
+  $("#in_token_box").hidden = m !== "token"; $("#in_quick_help").hidden = m !== "quick";
+}
+$("#in_mode").onclick = (e) => { const b = e.target.closest("[data-m]"); if (b) setInMode(b.dataset.m); };
+async function saveInternet(extra = {}) {
+  const body = { enabled: $("#in_on").checked, mode: IN.mode, url: $("#in_url").value.trim(), ...extra };
+  const tok = $("#in_token").value.trim(); if (tok) body.token = tok;
+  try {
+    const info = await api("/api/internet", { json: body });
+    $("#in_token").value = ""; document.activeElement?.blur();
+    renderInternet(info);
+    toast(info.enabled ? "Internet link starting. The QR appears when it is online." : "Internet link off", "info");
+  } catch (err) { toast(err.message); }
+}
+$("#in_save").onclick = () => saveInternet();
+$("#in_on").onchange = () => saveInternet();
+$("#in_retry").onclick = () => saveInternet({ restart: true });
+$("#in_print").onclick = async () => {
+  try { await api("/api/poster/print", { json: { link: "internet" } }); toast("Poster with the internet link sent to the printer", "info"); } catch (err) { toast(err.message); }
+};
 /* ---------- updates ---------- */
 function renderUpdate(u) {
   if (!u) return;
@@ -1696,6 +1745,7 @@ function connect() {
     else if (m.type === "alert") toast(m.message, m.level);
     else if (m.type === "update") renderUpdate(m.update);
     else if (m.type === "settings") { S.settings = m.settings; refreshState(); }
+    else if (m.type === "internet") { if (S.state) S.state.internet = m.internet; renderInternet(m.internet); }
     else if (m.type === "designs") { if (DZ.cat) { DZ.cat = { ...DZ.cat, ...m }; DZ.ver++; if (S.page === "designs") renderDesignGrid(); } }
     else if (m.type === "event_switched") location.reload();
   };

@@ -255,6 +255,27 @@ class PrintQueue:
     def _in_jobs(self, photo_id: int) -> bool:
         return any(photo_id in (self.db.job(j) or {}).get("photo_ids", []) for j in list(self.jobs))
 
+    def pending_sheet_pdf(self, product_id: str, sheet: int = 0) -> bytes:
+        """A waiting sheet at full print quality, as a PDF (not printed, nothing changes)."""
+        from . import pdfsheet
+
+        product = self.cfg.product(product_id)
+        slots = self._slots(product_id)
+        with self.cond:
+            ids = list(self.pending.get(product_id) or [])[sheet * slots:(sheet + 1) * slots]
+        if not ids:
+            raise KeyError("empty sheet")
+        pieces = []
+        for pid in ids:
+            p = self.db.photo(pid)
+            path = p and p.get("processed_path")
+            pieces.append(Path(path) if path and Path(path).exists() else None)
+        img = imaging.compose_sheet(pieces, product, label=self.cfg.get("event.name", ""),
+                                    gap_logo=self.gap_logo(product_id))
+        if self.cfg.get("print.mirror"):
+            img = imaging.ImageOps.mirror(img)
+        return pdfsheet.image_to_pdf(img, int(product["dpi"]), f"{product.get('label', '')} sheet {sheet + 1}")
+
     def preview_sheet(self, product_id: str, sheet: int = 0, max_px: int = 1000) -> bytes:
         """JPEG of one waiting sheet, exactly as it will print (small)."""
         import io
@@ -304,7 +325,7 @@ class PrintQueue:
             try:
                 sheet = imaging.calibration_sheet(product)
                 path = self.sheets_dir / "test_sheet.jpg"
-                sheet.save(path, "JPEG", quality=95, dpi=(int(product["dpi"]),) * 2)
+                sheet.save(path, "JPEG", quality=imaging.PRINT_JPEG_QUALITY, dpi=(int(product["dpi"]),) * 2, subsampling=0)
                 self.backend().print_image(path, printer, "Dear Moments test sheet", self.cfg.get("print.scale", "fill"),
                                            paper=self.paper_for(product), options=self.printer_options(printer))
                 self.bus.publish("alert", level="info", message=f"Test sheet sent to {name}. Measure the 100 mm line.")
@@ -509,6 +530,7 @@ class PrintQueue:
             product = self.cfg.product(job["product"])
         except KeyError:
             product = self.cfg.product()
+        started = time.time()
         self.db.update_job(job_id, status="printing", printer=slot.name)
         self.bus.publish("job", job=self.db.job(job_id))
         try:
@@ -524,8 +546,9 @@ class PrintQueue:
                 sheet = imaging.ImageOps.mirror(sheet)
             path = self.sheets_dir / f"sheet_{job_id:05d}.jpg"
             dpi = int(product["dpi"])
-            sheet.save(path, "JPEG", quality=95, dpi=(dpi, dpi), subsampling=0)
+            sheet.save(path, "JPEG", quality=imaging.PRINT_JPEG_QUALITY, dpi=(dpi, dpi), subsampling=0)
             self.db.update_job(job_id, sheet_path=str(path))
+            sheet_ready = time.time()
 
             backend = self.backend()
             if self.cfg.get("print.check_status", True):
@@ -536,11 +559,18 @@ class PrintQueue:
             for n in range(copies):
                 title = f"Dear Moments sheet {job_id}" + (f" ({n + 1}/{copies})" if copies > 1 else "")
                 backend.print_image(path, slot.name, title, self.cfg.get("print.scale", "fill"),
-                                    paper=self.paper_for(product), options=self.printer_options(slot.name))
+                                    paper=self.paper_for(product), options=self.printer_options(slot.name),
+                                    image=sheet)
         except Exception as e:  # noqa: BLE001
             self._failed(job_id, slot, e)
+            self._save_pdf(job_id)
             return
         now = time.time()
+        log.info("sheet %s sent to %s in %.2f s (sheet made in %.2f s)", job_id, slot.name or "default printer",
+                 now - started, sheet_ready - started)
+        if self.backend().name != "folder":
+            self.bus.publish("alert", level="info",
+                             message=f"Sheet {job_id} sent to {slot.name or 'the printer'} in {now - started:.1f} s")
         self.db.update_job(job_id, status="done", finished=now, error=None)
         for pid in set(job["photo_ids"]):
             p = self.db.photo(pid)
@@ -550,6 +580,31 @@ class PrintQueue:
                                  prints=(p.get("prints") or 0) + job["photo_ids"].count(pid))
             self.bus.publish("photo", photo=self.db.photo(pid))
         self.bus.publish("job", job=self.db.job(job_id))
+        self._save_pdf(job_id)  # after the printer has the sheet, so printing never waits for it
+
+    def _save_pdf(self, job_id: int) -> Path | None:
+        """The sheet as a PDF next to its JPEG (same pixels, real paper size)."""
+        from . import pdfsheet
+
+        job = self.db.job(job_id) or {}
+        jpg = Path(job.get("sheet_path") or "")
+        if not job.get("sheet_path") or not jpg.exists():
+            return None
+        try:
+            return pdfsheet.write_pdf_for(jpg, title=f"{self.cfg.get('event.name', '')} sheet {job_id}".strip())
+        except Exception:  # noqa: BLE001
+            log.exception("PDF of sheet %s failed", job_id)
+            return None
+
+    def sheet_pdf(self, job_id: int) -> Path | None:
+        job = self.db.job(job_id) or {}
+        jpg = Path(job.get("sheet_path") or "")
+        if not job.get("sheet_path") or not jpg.exists():
+            return None
+        pdf = jpg.with_suffix(".pdf")
+        if pdf.exists() and pdf.stat().st_mtime >= jpg.stat().st_mtime:
+            return pdf
+        return self._save_pdf(job_id)
 
     def _failed(self, job_id: int, slot: PrinterSlot, err: Exception) -> None:
         name = slot.name or "Default printer"

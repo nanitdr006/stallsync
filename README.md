@@ -147,7 +147,7 @@ Top bar: event name, **Auto print / Approve first**, the product **new photos** 
 
 **Dashboard PIN:** if customers can join your Wi-Fi, set a PIN in Settings. Phones can still open the upload page (`/up`) without it.
 
-**Event folder contents** (`C:\DearMoments\events\<event>`): `originals/` (untouched camera files), `processed/` (one magnet each), `sheets/` (what was printed), `stallsync.db`.
+**Event folder contents** (`C:\DearMoments\events\<event>`): `originals/` (untouched camera files), `processed/` (one magnet each), `sheets/` (every sheet as printed, as a `.jpg` and a `.pdf` of the real paper size), `stallsync.db`.
 
 ## 8. Designs, fonts and your logo
 
@@ -175,6 +175,16 @@ On **Phones & cameras → Customers** you get a QR code (and a Wi-Fi QR if you t
 3. press **Send**. They get order numbers to show at the counter.
 
 The photos arrive in **Live photos** in a second, marked **👤 name ×copies**, with their design and words, ready for you to approve and print. In Auto print mode they still wait for you unless you tick *Print their photos without my OK*. Choose which sizes they see, the title and the message after sending. **⬇ Poster (A4)** and **🖨 Print poster** give a ready poster with both QR codes and your prices for the stall table. The customer page needs no PIN and only lets customers send photos; switch it **off** whenever you like.
+
+### Customers on their own mobile data (no need to join your Wi-Fi)
+
+Below the customer QR, switch on **📶 From anywhere**. Dear Moments then gives a secure **https** link and QR that works on **mobile data or any Wi-Fi**, and the photos still come straight to the laptop.
+
+- **The laptop needs internet for this.** Connect a phone to the laptop by USB cable and switch on **USB tethering** on the phone (or use venue Wi-Fi). The stall Wi-Fi stays as it is for your cameras and staff phones.
+- **Only the customer page is on the internet**: your dashboard, settings, other photos and the PIN-protected pages are not reachable from it. Each phone has a limit on how many photos it can send at once.
+- **Free quick link** (no account): the address changes each time Dear Moments starts, so press **⬇ Poster with this link** or **🖨 Print it** at each event. The first time, Dear Moments downloads Cloudflare's free link program (cloudflared, about 50 MB), so do that once at home with internet.
+- **My own Cloudflare link** (free Cloudflare account and your own domain): the same address at every event, so a printed poster keeps working. In Cloudflare Zero Trust → Networks → Tunnels, create a tunnel, add a public hostname (e.g. `photos.yourdomain.com`) with service `http://localhost:8091`, and paste the tunnel token and the address into Dear Moments.
+- Photos travel over the internet, so on a weak signal big originals take longer. The stall Wi-Fi QR keeps working at the same time for customers who join your Wi-Fi.
 
 ## 10. Products & sheets (sizes)
 
@@ -223,6 +233,8 @@ Other settings: colour style (natural, indoor, outdoor, warm, vivid, black and w
 | A printer chip stays red but the printer works | Some drivers report "offline" wrongly. Untick **Check the printer is ready before each sheet** in Settings, then click the chip to resume. |
 | Forgot the dashboard PIN | Open `C:\DearMoments\config.yaml`, set `dashboard_pin: ""`, and restart Dear Moments. |
 | Sales amount is 0 | Set the **Price** of each product on Products & sheets. |
+| Printer starts a while after **Print** | Dear Moments hands the sheet to Windows at once (the dashboard says "Sheet N sent … in 0.x s"). If the printer still waits, open the printer's **Printer properties → Advanced** and choose **Start printing immediately**, and turn off any "print after the last page is spooled" option. |
+| Mobile-data link says "no internet" | The laptop itself needs internet: connect a phone by USB cable and switch on USB tethering, then press **↻ Reconnect**. |
 | Something else | Send `C:\DearMoments\stallsync.log`. |
 
 ## For developers
@@ -247,6 +259,7 @@ Code layout: `stallsync/layout.py` (sheet presets and auto arrange), `imaging.py
 
 ## Version history
 
+- **3.4:** full original quality: phones and customers send the original photo (no shrinking), pieces and sheets are saved at top JPEG quality and Windows prints with photo-quality scaling; every sheet is also saved as a **PDF** of its real paper size (same pixels) with a **⬇ PDF** download on Recent sheets and on each waiting sheet; **Print** goes to the printer at once (straight from memory; the PDF is made afterwards); customers can send photos over their own **mobile data** through a secure internet link (Cloudflare), showing only the customer page; fixed live updates being missed while the phone camera server was on.
 - **3.3:** designs: 13 ready designs (love doodles with a name, Together maroon, Together forever wave, Little joy, wood and red polaroids and more), a design editor (words with `{name}` and accent fonts, photo window and shape, backgrounds, doodles, confetti, hearts, waves, clouds, rainbows, stickers), PNG frame upload, a design per size, per photo or for many photos; 20 bundled fonts plus font upload; your logo in the white gaps between photos (optional, per size); a customer QR page where customers send photos from their gallery with their name, size, design and number of magnets; a printable A4 poster with the QR codes.
 - **3.2:** sheet preview for every size (tab per size; follows the size you just added); full sheets wait for **Print** and extra photos go to the next sheet, each with its own preview and Print button; sheet previews with remove/print/clear on the Print queue page; phone camera: choose the frame size (any stall size, which also sets the print size, or a custom size in in/cm/mm) and the keyboard no longer pops up after a shot.
 

@@ -23,7 +23,7 @@ def _center(d: ImageDraw.ImageDraw, W: int, y: float, text: str, font, fill) -> 
 
 
 def render(customer_url: str, wifi: tuple[str, str] | None, title: str = "", event: str = "",
-           prices: list[tuple[str, str]] | None = None, dpi: int = 150) -> Image.Image:
+           prices: list[tuple[str, str]] | None = None, dpi: int = 150, internet: bool = False) -> Image.Image:
     """A4 portrait poster. wifi = (name, password) or None."""
     W, H = int(8.27 * dpi), int(11.69 * dpi)
     im = Image.new("RGB", (W, H), CREAM)
@@ -47,8 +47,11 @@ def render(customer_url: str, wifi: tuple[str, str] | None, title: str = "", eve
         esc = lambda s: "".join("\\" + c if c in '\\;,:"' else c for c in s)  # noqa: E731
         steps.append(("1", "Join our Wi-Fi", f"WIFI:T:{'WPA' if pw else 'nopass'};S:{esc(name)};P:{esc(pw)};;",
                       [f"Wi-Fi: {name}"] + ([f"Password: {pw}"] if pw else [])))
-    steps.append((str(len(steps) + 1), "Scan and send your photos", customer_url,
-                  ["Choose photos from your gallery,", "pick a size and design, then Send.", customer_url.replace("http://", "")]))
+    short = customer_url.replace("https://", "").replace("http://", "")
+    lines = ["Choose photos from your gallery,", "pick a size and design, then Send."]
+    if internet:
+        lines.append("Works on mobile data or any Wi-Fi.")
+    steps.append((str(len(steps) + 1), "Scan and send your photos", customer_url, lines + [short]))
     qr_px = int(W * (0.36 if len(steps) == 2 else 0.5))
     col_w = W / len(steps)
     top = y
