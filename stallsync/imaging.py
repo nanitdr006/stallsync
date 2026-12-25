@@ -6,6 +6,7 @@ import functools
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 
 from PIL import Image, ImageColor, ImageDraw, ImageEnhance, ImageFont, ImageOps
@@ -305,12 +306,31 @@ def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Pa
 def save_outputs(img: Image.Image, processed: Path, thumb: Path, dpi: int) -> None:
     processed.parent.mkdir(parents=True, exist_ok=True)
     thumb.parent.mkdir(parents=True, exist_ok=True)
-    tmp = processed.with_suffix(".tmp.jpg")
+    tag = f"{os.getpid()}-{threading.get_ident()}"  # each run its own temporary file
+    tmp = processed.with_name(f"{processed.stem}.{tag}.tmp.jpg")
     img.save(tmp, "JPEG", quality=95, dpi=(dpi, dpi), subsampling=0)
-    os.replace(tmp, processed)
+    replace_file(tmp, processed)
     t = img.copy()
     t.thumbnail((480, 480))
-    t.save(thumb, "JPEG", quality=82)
+    ttmp = thumb.with_name(f"{thumb.stem}.{tag}.tmp.jpg")
+    t.save(ttmp, "JPEG", quality=82)
+    replace_file(ttmp, thumb)
+
+
+def replace_file(src: Path, dest: Path, tries: int = 25) -> None:
+    """os.replace that waits while Windows still has dest open (being shown or printed)."""
+    for i in range(tries):
+        try:
+            os.replace(src, dest)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                try:
+                    src.unlink()
+                except OSError:
+                    pass
+                raise
+            time.sleep(0.04 * (i + 1))
 
 
 def make_preview(src: Path, dest: Path, max_side: int = 1400) -> None:

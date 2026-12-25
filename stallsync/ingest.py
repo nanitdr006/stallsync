@@ -44,6 +44,8 @@ class Ingestor:
         for d in dirs.values():
             d.mkdir(parents=True, exist_ok=True)
         self.pool = ThreadPoolExecutor(max_workers=int(cfg.get("processing.workers", 3)), thread_name_prefix="process")
+        self._photo_locks: dict[int, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
 
     def accepts(self, name: str) -> bool:
         exts = [e.lower() for e in self.cfg.get("sources.extensions", [])]
@@ -116,9 +118,20 @@ class Ingestor:
     def reprocess(self, pid: int, print_copies: int = 0) -> None:
         self.pool.submit(self._process_safe, pid, False, print_copies)
 
+    def _photo_lock(self, pid: int) -> threading.Lock:
+        with self._locks_guard:
+            lock = self._photo_locks.get(pid)
+            if lock is None:
+                if len(self._photo_locks) > 500:  # forget idle locks now and then
+                    for k in [k for k, v in self._photo_locks.items() if not v.locked()]:
+                        del self._photo_locks[k]
+                lock = self._photo_locks[pid] = threading.Lock()
+            return lock
+
     def _process_safe(self, pid: int, first: bool, print_copies: int) -> None:
         try:
-            self.process(pid, first, print_copies)
+            with self._photo_lock(pid):  # one photo is never processed twice at the same time
+                self.process(pid, first, print_copies)
         except Exception as e:  # noqa: BLE001
             log.exception("processing photo %s failed", pid)
             self.db.update_photo(pid, status="error", error=str(e))
