@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import threading
 import time
@@ -294,14 +295,21 @@ def main(argv: list[str] | None = None) -> None:
 
     frozen = getattr(sys, "frozen", False)
     if sys.stdout is None or sys.stderr is None:  # windowed .exe: there is no console
-        import os
-
         sys.stdout = sys.stderr = open(os.devnull, "w")  # noqa: SIM115
 
     if args.smoke_test:
         from .selftest import smoke_test
 
-        sys.exit(smoke_test(args.smoke_test))
+        code = smoke_test(args.smoke_test)
+        # end at once: the test's servers and workers are daemon threads, and letting the
+        # interpreter tear them down mid-work can crash it after the result is written
+        logging.shutdown()
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except Exception:  # noqa: BLE001
+                pass
+        os._exit(code)
 
     cfg_path = Path(args.config) if args.config else data_dir() / "config.yaml"
     use_tray = frozen and sys.platform == "win32" and not args.console
