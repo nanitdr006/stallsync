@@ -16,9 +16,13 @@ import time
 from pathlib import Path
 
 from . import imaging
+from .layout import align_placed, compute_layout, mixed_sheet_in, pack_mixed, place_cells
 from .printing import PrinterError, make_backend
 
 log = logging.getLogger("stallsync.queue")
+
+MIX = "_mix"  # the shared mixed sheet: pieces of every size marked "mix" print together
+MIXED_LABEL = "Mixed sheet"
 
 
 class PrinterSlot:
@@ -46,7 +50,8 @@ class PrintQueue:
         self.sheets_dir = Path(sheets_dir)
         self.sheets_dir.mkdir(parents=True, exist_ok=True)
         self.cond = threading.Condition()
-        self.pending: dict[str, list[int]] = {}  # product id -> photo id per slot of the sheet being filled
+        self.pending: dict[str, list[int]] = {}  # product id (or MIX) -> photo id per piece waiting
+        self.sizes: dict[int, tuple[float, float]] = {}  # photo id -> piece size (inches), for mixed sheets
         self.first_added: dict[str, float] = {}
         self.jobs: collections.deque[int] = collections.deque()
         self.paused = False
@@ -70,8 +75,12 @@ class PrintQueue:
         """Paper the printer should use for this product's sheet (None = driver default)."""
         if self.cfg.get("print.paper", "auto") != "auto":
             return None
-        from .layout import compute_layout, paper_code
+        from .layout import paper_code
 
+        if product.get("id") == MIX:
+            spec = self.mixed_spec()
+            w, h = mixed_sheet_in(spec)
+            return {"preset": spec.get("preset"), "code": paper_code(spec), "w_in": min(w, h), "h_in": max(w, h)}
         lay = compute_layout(product)
         w, h = lay["sheet_in"]
         return {"preset": product["sheet"].get("preset"), "code": paper_code(product["sheet"]),
@@ -121,6 +130,70 @@ class PrintQueue:
             self.cond.notify_all()
         self.publish_state()
 
+    # ---- sheets: which pieces go where ------------------------------------
+    def key_for(self, product: dict) -> str:
+        """The queue a size's pieces wait in: its own sheets, or the shared mixed sheet."""
+        return MIX if product.get("mix") else product["id"]
+
+    def mixed_spec(self) -> dict:
+        return dict(self.cfg.get("mixed_sheet") or {})
+
+    def _piece_size(self, photo_id: int) -> tuple[float, float]:
+        size = self.sizes.get(photo_id)
+        if size is None:
+            p = self.db.photo(photo_id) or {}
+            try:
+                size = tuple(float(v) for v in self.cfg.product(p.get("product")).get("size_in"))
+            except (KeyError, TypeError):
+                size = (2.0, 2.0)
+            self.sizes[photo_id] = size
+        return size
+
+    def plan(self, key: str, bucket: list[int] | None = None) -> list[dict]:
+        """The waiting sheets of one queue, in order: for each sheet the bucket positions on it
+        ("idx"), the piece boxes in inches ("boxes"), and whether it is full."""
+        bucket = list(self.pending.get(key) or []) if bucket is None else bucket
+        if key == MIX:
+            spec = self.mixed_spec()
+            sizes = [self._piece_size(pid) for pid in bucket]
+            packed = pack_mixed(spec, sizes)
+            out = []
+            for n, placed in enumerate(packed):
+                placed = align_placed(spec, placed, spec.get("align", "top"))
+                out.append({"idx": [p["i"] for p in placed], "boxes": [p["box"] for p in placed], "full": n < len(packed) - 1})
+            if out:  # the last sheet is full when even the smallest mixed size no longer fits
+                smallest = min((tuple(p["size_in"]) for p in (self.cfg.get("products") or {}).values() if p.get("mix")),
+                               key=lambda v: v[0] * v[1], default=None)
+                if smallest:
+                    test = pack_mixed(spec, sizes + [smallest])
+                    out[-1]["full"] = len(test) > len(packed)
+            return out
+        try:
+            product = self.cfg.product(key)
+        except KeyError:
+            return []
+        lay = compute_layout(product)
+        slots = max(1, lay["count"])
+        w, h = lay["piece_in"]
+        align = product["sheet"].get("align", "top")
+        out = []
+        for start in range(0, len(bucket), slots):
+            idx = list(range(start, min(len(bucket), start + slots)))
+            cells = place_cells(lay, len(idx), align)
+            out.append({"idx": idx, "boxes": [[x, y, w, h] for x, y in cells], "full": len(idx) >= slots})
+        return out
+
+    def _take(self, key: str, idx: list[int]) -> list[int]:
+        """Remove these bucket positions and return their photo ids (in sheet order)."""
+        bucket = self.pending.get(key) or []
+        ids = [bucket[i] for i in idx if 0 <= i < len(bucket)]
+        for i in sorted(set(idx), reverse=True):
+            if 0 <= i < len(bucket):
+                del bucket[i]
+        if not bucket:
+            self.first_added.pop(key, None)
+        return ids
+
     # ---- adding work ---------------------------------------------------
     def add(self, photo_id: int, copies: int = 1) -> None:
         copies = max(1, min(int(copies), 50))
@@ -132,23 +205,52 @@ class PrintQueue:
         except KeyError:
             product = self.cfg.product()
         pid = product["id"]
+        key = self.key_for(product)
         with self.cond:
-            bucket = self.pending.setdefault(pid, [])
+            self.sizes[photo_id] = tuple(float(v) for v in product["size_in"])
+            bucket = self.pending.setdefault(key, [])
             bucket.extend([photo_id] * copies)
             self.db.update_photo(photo_id, status="queued", product=pid)
-            slots = max(1, imaging.sheet_slots(product))
             # full sheets print by themselves only when that is switched on; otherwise they
             # wait for "Print" and further photos start the next sheet
-            while self.cfg.get("print.auto_print_full", False) and len(bucket) >= slots:
-                self._make_job(pid, bucket[:slots])
-                del bucket[:slots]
+            if self.cfg.get("print.auto_print_full", False):
+                self._print_full_locked(key)
             if bucket:
-                self.first_added.setdefault(pid, time.time())
+                self.first_added.setdefault(key, time.time())
             else:
-                self.first_added.pop(pid, None)
+                self.first_added.pop(key, None)
             self.cond.notify_all()
         self.bus.publish("photo", photo=self.db.photo(photo_id))
         self.publish_state()
+
+    def rebucket(self) -> int:
+        """After a size is switched to or from the mixed sheet: move its waiting pieces to the
+        right queue (they keep their order). Returns how many pieces moved."""
+        moved = 0
+        with self.cond:
+            for key in list(self.pending):
+                keep = []
+                for photo_id in self.pending[key]:
+                    p = self.db.photo(photo_id) or {}
+                    try:
+                        product = self.cfg.product(p.get("product"))
+                    except KeyError:
+                        keep.append(photo_id)
+                        continue
+                    want = self.key_for(product)
+                    self.sizes[photo_id] = tuple(float(v) for v in product["size_in"])
+                    if want == key:
+                        keep.append(photo_id)
+                    else:
+                        self.pending.setdefault(want, []).append(photo_id)
+                        self.first_added.setdefault(want, time.time())
+                        moved += 1
+                self.pending[key] = keep
+                if not keep:
+                    self.first_added.pop(key, None)
+            self.cond.notify_all()
+        self.publish_state()
+        return moved
 
     def _slots(self, product_id: str) -> int:
         try:
@@ -156,27 +258,36 @@ class PrintQueue:
         except KeyError:
             return 1
 
+    def _print_full_locked(self, key: str) -> int:
+        n = 0
+        while True:
+            full = [sh for sh in self.plan(key) if sh["full"]]
+            if not full:
+                return n
+            self._make_job(key, self._take(key, full[0]["idx"]))
+            n += 1
+
     def flush(self, product_id: str | None = None, sheet: int | None = None) -> int:
-        """Print now: every waiting sheet, the sheets of one product, or one sheet of it.
+        """Print now: every waiting sheet, the sheets of one queue, or one sheet of it.
         Returns the number of sheets sent."""
         n = 0
         with self.cond:
-            for pid in list(self.pending):
-                if product_id is not None and pid != product_id:
+            for key in list(self.pending):
+                if product_id is not None and key != product_id:
                     continue
-                bucket = self.pending.get(pid) or []
-                slots = self._slots(pid)
+                plan = self.plan(key)
                 if sheet is None:
-                    while bucket:
-                        self._make_job(pid, bucket[:slots])
-                        del bucket[:slots]
+                    for sh in plan:  # each sheet's pieces, in the order they are shown
+                        bucket = self.pending.get(key) or []
+                        self._make_job(key, [bucket[i] for i in sh["idx"]])
                         n += 1
-                elif 0 <= sheet * slots < len(bucket):
-                    self._make_job(pid, bucket[sheet * slots:(sheet + 1) * slots])
-                    del bucket[sheet * slots:(sheet + 1) * slots]
+                    self.pending[key] = []
+                    self.first_added.pop(key, None)
+                elif 0 <= sheet < len(plan):
+                    self._make_job(key, self._take(key, plan[sheet]["idx"]))
                     n += 1
-                if not bucket:
-                    self.first_added.pop(pid, None)
+                if not self.pending.get(key):
+                    self.first_added.pop(key, None)
             self.cond.notify_all()
         self.publish_state()
         return n
@@ -185,14 +296,8 @@ class PrintQueue:
         """Send every full sheet (when "print full sheets by themselves" is switched on)."""
         n = 0
         with self.cond:
-            for pid, bucket in self.pending.items():
-                slots = self._slots(pid)
-                while len(bucket) >= slots:
-                    self._make_job(pid, bucket[:slots])
-                    del bucket[:slots]
-                    n += 1
-                if not bucket:
-                    self.first_added.pop(pid, None)
+            for key in list(self.pending):
+                n += self._print_full_locked(key)
             self.cond.notify_all()
         self.publish_state()
         return n
@@ -211,7 +316,7 @@ class PrintQueue:
         return found
 
     def remove_slot(self, product_id: str, index: int) -> int | None:
-        """Take one piece off the sheet being filled. Returns the photo id, or None."""
+        """Take one piece (bucket position `index`) off the sheets being filled. Returns the photo id."""
         with self.cond:
             bucket = self.pending.get(product_id) or []
             if not 0 <= index < len(bucket):
@@ -237,66 +342,98 @@ class PrintQueue:
         self.publish_state()
 
     def clear_sheet(self, product_id: str, sheet: int | None = None) -> int:
-        """Empty one waiting sheet (or all of this product); its photos go back to Waiting."""
+        """Empty one waiting sheet (or all of this queue); its photos go back to Waiting."""
         if sheet is None:
             n = 0
             while self.remove_slot(product_id, 0) is not None:
                 n += 1
             return n
-        slots = self._slots(product_id)
         with self.cond:
-            count = max(0, min(slots, len(self.pending.get(product_id) or []) - sheet * slots))
+            plan = self.plan(product_id)
+            idx = sorted(plan[sheet]["idx"], reverse=True) if 0 <= sheet < len(plan) else []
         n = 0
-        for _ in range(count):
-            if self.remove_slot(product_id, sheet * slots) is not None:
+        for i in idx:  # from the back, so the other positions stay right
+            if self.remove_slot(product_id, i) is not None:
                 n += 1
         return n
 
     def _in_jobs(self, photo_id: int) -> bool:
         return any(photo_id in (self.db.job(j) or {}).get("photo_ids", []) for j in list(self.jobs))
 
+    # ---- drawing sheets ------------------------------------------------
+    def sheet_dpi(self, key: str, ids: list[int] | None = None) -> int:
+        if key != MIX:
+            return int(self.cfg.product(key)["dpi"])
+        dpis = []
+        for pid in set(ids or []):
+            p = self.db.photo(pid) or {}
+            try:
+                dpis.append(int(self.cfg.product(p.get("product"))["dpi"]))
+            except (KeyError, TypeError):
+                pass
+        return max(dpis or [300])
+
+    def draw(self, key: str, ids: list[int], label: str = "", small_px: int | None = None,
+             boxes: list[list[float]] | None = None):
+        """One sheet with these photos (full quality, or small for a preview)."""
+        def piece(pid):
+            p = self.db.photo(pid)
+            path = p and ((p.get("thumb_path") if small_px else None) or p.get("processed_path"))
+            return Path(path) if path and Path(path).exists() else None
+
+        if key == MIX:
+            spec = self.mixed_spec()
+            if boxes is None:
+                sheets = self.plan(MIX, list(ids))
+                if len(sheets) > 1:
+                    log.warning("mixed sheet: %s pieces do not fit on one sheet any more", len(ids) - len(sheets[0]["idx"]))
+                order = sheets[0]["idx"] if sheets else []
+                boxes = sheets[0]["boxes"] if sheets else []
+                ids = [ids[i] for i in order]
+            dpi = self.sheet_dpi(MIX, ids)
+            if small_px:
+                W, H = mixed_sheet_in(spec)
+                dpi = max(30, min(dpi, int(small_px / max(W, H))))
+            return imaging.compose_mixed([(piece(pid), box) for pid, box in zip(ids, boxes)], spec, dpi, label=label)
+        product = self.cfg.product(key)
+        if small_px:
+            lay_w, lay_h = (float(v) for v in compute_layout(product)["sheet_in"])
+            product["dpi"] = max(30, min(int(product["dpi"]), int(small_px / max(lay_w, lay_h))))
+        return imaging.compose_sheet([piece(pid) for pid in ids], product, label=label, gap_logo=self.gap_logo(key))
+
+    def _pending_ids(self, key: str, sheet: int) -> tuple[list[int], list[list[float]]]:
+        with self.cond:
+            plan = self.plan(key)
+            if not 0 <= sheet < len(plan):
+                return [], []
+            bucket = self.pending.get(key) or []
+            return [bucket[i] for i in plan[sheet]["idx"]], plan[sheet]["boxes"]
+
+    def sheet_label(self, key: str) -> str:
+        return MIXED_LABEL if key == MIX else self.cfg.product(key).get("label", "")
+
     def pending_sheet_pdf(self, product_id: str, sheet: int = 0) -> bytes:
         """A waiting sheet at full print quality, as a PDF (not printed, nothing changes)."""
         from . import pdfsheet
 
-        product = self.cfg.product(product_id)
-        slots = self._slots(product_id)
-        with self.cond:
-            ids = list(self.pending.get(product_id) or [])[sheet * slots:(sheet + 1) * slots]
+        ids, boxes = self._pending_ids(product_id, sheet)
         if not ids:
             raise KeyError("empty sheet")
-        pieces = []
-        for pid in ids:
-            p = self.db.photo(pid)
-            path = p and p.get("processed_path")
-            pieces.append(Path(path) if path and Path(path).exists() else None)
-        img = imaging.compose_sheet(pieces, product, label=self.cfg.get("event.name", ""),
-                                    gap_logo=self.gap_logo(product_id))
+        img = self.draw(product_id, ids, label=self.cfg.get("event.name", ""), boxes=boxes)
         if self.cfg.get("print.mirror"):
             img = imaging.ImageOps.mirror(img)
-        return pdfsheet.image_to_pdf(img, int(product["dpi"]), f"{product.get('label', '')} sheet {sheet + 1}")
+        return pdfsheet.image_to_pdf(img, self.sheet_dpi(product_id, ids), f"{self.sheet_label(product_id)} sheet {sheet + 1}")
 
     def preview_sheet(self, product_id: str, sheet: int = 0, max_px: int = 1000) -> bytes:
         """JPEG of one waiting sheet, exactly as it will print (small)."""
         import io
 
-        product = self.cfg.product(product_id)
-        slots = self._slots(product_id)
-        with self.cond:
-            ids = list(self.pending.get(product_id) or [])[sheet * slots:(sheet + 1) * slots]
-        small = dict(product)
-        lay_w, lay_h = (float(v) for v in imaging.compute_layout(product)["sheet_in"])
-        small["dpi"] = max(30, min(int(product["dpi"]), int(max_px / max(lay_w, lay_h))))
-        pieces = []
-        for pid in ids:
-            p = self.db.photo(pid)
-            path = p and (p.get("thumb_path") or p.get("processed_path"))
-            pieces.append(Path(path) if path and Path(path).exists() else None)
-        sheet = imaging.compose_sheet(pieces, small, gap_logo=self.gap_logo(product_id))
+        ids, boxes = self._pending_ids(product_id, sheet)
+        img = self.draw(product_id, ids, small_px=max_px, boxes=boxes or None)
         if self.cfg.get("print.mirror"):
-            sheet = imaging.ImageOps.mirror(sheet)
+            img = imaging.ImageOps.mirror(img)
         buf = io.BytesIO()
-        sheet.save(buf, "JPEG", quality=85)
+        img.save(buf, "JPEG", quality=85)
         return buf.getvalue()
 
     def gap_logo(self, product_id: str) -> dict | None:
@@ -304,7 +441,7 @@ class PrintQueue:
         from . import designs
 
         g = self.cfg.get("print.gap_logo") or {}
-        if not g.get("enabled"):
+        if not g.get("enabled") or product_id == MIX:
             return None
         if g.get("products") and product_id not in g["products"]:
             return None
@@ -391,6 +528,30 @@ class PrintQueue:
         self.bus.publish("job", job=self.db.job(job_id))
         self.publish_state()
 
+    def delete_job(self, job_id: int, publish: bool = True) -> bool:
+        """Take a printed / cancelled / failed sheet off the Recent sheets list and delete its
+        picture and PDF. The pieces stay in the sales report. Returns False if it cannot be deleted."""
+        job = self.db.job(job_id)
+        if not job or job.get("deleted"):
+            return False
+        if job["status"] == "error":
+            self.cancel(job_id)
+            job = self.db.job(job_id) or job
+        if job["status"] not in ("done", "cancelled"):
+            return False
+        jpg = Path(job.get("sheet_path") or "")
+        for path in ((jpg, jpg.with_suffix(".pdf")) if job.get("sheet_path") else ()):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as e:  # open in another program: leave it, the sheet is still taken off the list
+                log.warning("could not delete %s: %s", path, e)
+        self.db.update_job(job_id, deleted=1, sheet_path=None)
+        if publish:
+            self.bus.publish("job_deleted", id=job_id)
+        return True
+
     # ---- state for the dashboard ----------------------------------------
     def state(self) -> dict:
         wait = float(self.cfg.get("print.batch_wait_sec", 15))
@@ -398,25 +559,32 @@ class PrintQueue:
         products = self.cfg.get("products") or {}
         with self.cond:
             buckets = []
-            for pid, bucket in self.pending.items():
-                if not bucket or pid not in products:
+            for key, bucket in self.pending.items():
+                if not bucket or (key not in products and key != MIX):
                     continue
-                started = self.first_added.get(pid)
-                slots = max(1, imaging.sheet_slots(products[pid]))
+                started = self.first_added.get(key)
+                plan = self.plan(key)
+                slots = max(1, imaging.sheet_slots(products[key])) if key != MIX else None
                 buckets.append({
-                    "sheets": -(-len(bucket) // slots),  # waiting sheets of this product
-                    "full_sheets": len(bucket) // slots,
-                    "product": pid,
-                    "label": products[pid].get("label", pid),
-                    "size_in": products[pid].get("size_in"),
+                    "sheets": len(plan),  # waiting sheets of this size
+                    "full_sheets": sum(1 for sh in plan if sh["full"]),
+                    "product": key,
+                    "label": MIXED_LABEL if key == MIX else products[key].get("label", key),
+                    "size_in": None if key == MIX else products[key].get("size_in"),
                     "pending": len(bucket),
                     "photo_ids": list(bucket),
-                    "slots": imaging.sheet_slots(products[pid]),
+                    "slots": slots,
+                    "plan": [{"idx": sh["idx"], "ids": [bucket[i] for i in sh["idx"]],
+                              "boxes": [[round(v, 4) for v in b] for b in sh["boxes"]], "full": sh["full"]} for sh in plan],
                     "seconds_left": (max(0.0, wait - (time.time() - started)) if started and timer else None),
                 })
             printers = [s.public(self._default_name) for s in self.printers.values()]
             active = self.cfg.get("active_product")
-            act = next((b for b in buckets if b["product"] == active), None)
+            try:
+                act_key = self.key_for(self.cfg.product())
+            except KeyError:
+                act_key = active
+            act = next((b for b in buckets if b["product"] == act_key), None)
             return {
                 "buckets": buckets,
                 # the active product's sheet (kept for simple displays)
@@ -440,10 +608,10 @@ class PrintQueue:
 
     # ---- internals -----------------------------------------------------
     def _flush_locked(self, pid: str) -> None:
-        bucket = self.pending.get(pid)
-        if bucket:
-            self._make_job(pid, list(bucket))
-            bucket.clear()
+        for sh in self.plan(pid):
+            bucket = self.pending.get(pid) or []
+            self._make_job(pid, [bucket[i] for i in sh["idx"]])
+        self.pending[pid] = []
         self.first_added.pop(pid, None)
 
     def _make_job(self, product_id: str, ids: list[int]) -> None:
@@ -466,8 +634,9 @@ class PrintQueue:
         for p in reversed(self.db.photos(limit=2000, status="queued")):
             if p["id"] not in in_jobs:
                 pid = p["product"] if p["product"] in (self.cfg.get("products") or {}) else self.cfg.get("active_product")
-                self.pending.setdefault(pid, []).append(p["id"])
-                self.first_added.setdefault(pid, time.time())
+                key = self.key_for(self.cfg.product(pid))
+                self.pending.setdefault(key, []).append(p["id"])
+                self.first_added.setdefault(key, time.time())
 
     def _ticker(self) -> None:
         """Turns half-full sheets into jobs when their wait time is over."""
@@ -526,22 +695,19 @@ class PrintQueue:
         job = self.db.job(job_id)
         if not job or job["status"] != "pending":
             return
+        mixed = job["product"] == MIX
         try:
-            product = self.cfg.product(job["product"])
+            product = {"id": MIX, "dpi": self.sheet_dpi(MIX, job["photo_ids"])} if mixed else self.cfg.product(job["product"])
         except KeyError:
             product = self.cfg.product()
         started = time.time()
         self.db.update_job(job_id, status="printing", printer=slot.name)
         self.bus.publish("job", job=self.db.job(job_id))
         try:
-            pieces = []
-            for pid in job["photo_ids"]:
-                p = self.db.photo(pid)
-                pieces.append(Path(p["processed_path"]) if p and p.get("processed_path") else None)
             ids = sorted(set(job["photo_ids"]))
             label = (f"{self.cfg.get('event.name', '')}  ·  sheet {job_id}  ·  "
                      + " ".join(f"#{i}" for i in ids[:30]) + (" …" if len(ids) > 30 else ""))
-            sheet = imaging.compose_sheet(pieces, product, label=label, gap_logo=self.gap_logo(product["id"]))
+            sheet = self.draw(product["id"], job["photo_ids"], label=label)
             if self.cfg.get("print.mirror"):  # sublimation / transfer paper
                 sheet = imaging.ImageOps.mirror(sheet)
             path = self.sheets_dir / f"sheet_{job_id:05d}.jpg"

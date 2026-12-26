@@ -42,7 +42,10 @@ log = logging.getLogger("stallsync.designs")
 _lock = threading.RLock()
 _dirs: dict[str, Path] = {}
 
-DECOR_TYPES = ("doodles", "confetti", "heart", "wave", "cloud", "rainbow", "swirl", "line", "sparkle", "rect", "image")
+DECOR_TYPES = ("doodles", "confetti", "heart", "wave", "cloud", "rainbow", "swirl", "line", "sparkle", "rect", "image",
+               "doodle", "shape")
+DOODLE_KINDS = ("heart", "hearts", "envelope", "key", "arrow", "bubble", "sparkle", "star", "lock", "flower")
+SHAPE_KINDS = ("circle", "star", "triangle", "diamond", "ribbon", "bubble", "burst", "arch")
 FONT_EXT = (".ttf", ".otf")
 ASSET_EXT = (".png", ".jpg", ".jpeg", ".webp")
 
@@ -296,9 +299,16 @@ def clean_design(d: dict) -> dict:
                     it[k] = _color(it[k], "#000000")
             if "colors" in it:
                 it["colors"] = [_color(c, "#000000") for c in (it["colors"] or [])][:8] or ["#000000"]
-            for k in ("x", "y", "w", "h", "size", "width", "opacity", "top", "amp", "density", "count", "rotate"):
+            for k in ("x", "y", "w", "h", "size", "width", "opacity", "top", "amp", "density", "count"):
                 if k in it:
                     it[k] = _clamp(it[k], -2, 400, 0)
+            if "rotate" in it:
+                it["rotate"] = _clamp(it["rotate"], -180, 180, 0)
+            if it["type"] == "doodle" and it.get("kind") not in DOODLE_KINDS:
+                it["kind"] = "heart"
+            if it["type"] == "shape" and it.get("kind") not in SHAPE_KINDS:
+                it["kind"] = "circle"
+            it["under"] = bool(it.get("under"))  # drawn behind the photo
             if "box" in it:
                 it["box"] = _box(it["box"], [0, 0, 1, 1])
             out["decor"].append(it)
@@ -322,7 +332,7 @@ def clean_design(d: dict) -> dict:
             "tracking": _clamp(t.get("tracking"), 0, 0.5, 0),
             "shadow": bool(t.get("shadow")),
             "editable": t.get("editable", True) is not False,
-            "rotate": _clamp(t.get("rotate"), -45, 45, 0),
+            "rotate": _clamp(t.get("rotate"), -180, 180, 0),
         })
     return out
 
@@ -571,6 +581,23 @@ def _doodle(d: ImageDraw.ImageDraw, kind: str, cx: float, cy: float, s: float, r
         line([(0.07 * math.cos(b), 0.07 * math.sin(b)) for b in [i * math.pi / 6 for i in range(13)]])
 
 
+_doodle_icons: dict = {}
+
+
+def doodle_png(kind: str, px: int = 64) -> bytes | None:
+    """Small picture of one doodle, for the editor's Elements list."""
+    if kind not in DOODLE_KINDS:
+        return None
+    if kind not in _doodle_icons:
+        k = 3
+        im = Image.new("RGBA", (px * k, px * k), (0, 0, 0, 0))
+        _doodle(ImageDraw.Draw(im), kind, px * k / 2, px * k / 2, px * k * 0.9, 0.0, (40, 40, 46, 255), max(2, int(px * k * 0.045)))
+        buf = io.BytesIO()
+        im.resize((px, px), Image.LANCZOS).save(buf, "PNG")
+        _doodle_icons[kind] = buf.getvalue()
+    return _doodle_icons[kind]
+
+
 DOODLE_SETS = {
     "love": ["heart", "envelope", "key", "arrow", "bubble", "hearts", "lock", "sparkle"],
     "stars": ["star", "sparkle", "heart", "star", "sparkle"],
@@ -602,12 +629,78 @@ def _rgba(color, opacity=1.0):
     return (r, g, b, int(255 * max(0.0, min(1.0, opacity))))
 
 
-def _draw_decor(layer: Image.Image, design: dict, blocked: list, k: float) -> None:
-    """All decorations, on a layer drawn k times bigger (smooth edges after shrinking)."""
+def _shape(layer: Image.Image, it: dict, W: int, H: int, m: float) -> None:
+    """A filled or outlined shape in the box centred on x, y (w, h = share of the piece)."""
+    kind = it.get("kind", "circle")
+    cx, cy = float(it.get("x", 0.5)) * W, float(it.get("y", 0.5)) * H
+    w, h = max(2.0, float(it.get("w", 0.3)) * W), max(2.0, float(it.get("h", 0.3)) * H)
+    col = _rgba(it.get("color", "#000000"), float(it.get("opacity", 1) or 1))
+    outline = bool(it.get("outline"))
+    lw = max(1, int(m * float(it.get("width", 0.008) or 0.008)))
+    pad = lw * 2 + 4
+    tile = Image.new("RGBA", (int(w + 2 * pad), int(h + 2 * pad)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(tile)
+    x0, y0, x1, y1 = pad, pad, pad + w, pad + h
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+
+    def poly(pts):
+        if outline:
+            d.line(pts + [pts[0]], fill=col, width=lw, joint="curve")
+        else:
+            d.polygon(pts, fill=col)
+
+    if kind == "circle":
+        if outline:
+            d.ellipse([x0, y0, x1, y1], outline=col, width=lw)
+        else:
+            d.ellipse([x0, y0, x1, y1], fill=col)
+    elif kind == "star":
+        pts = _star_points(mx, my, 1.0, 5, 0.45)
+        poly([(mx + (x - mx) * w / 2, my + (y - my) * h / 2 * 1.05 + h * 0.04) for x, y in pts])
+    elif kind == "burst":
+        pts = _star_points(mx, my, 1.0, 12, 0.78)
+        poly([(mx + (x - mx) * w / 2, my + (y - my) * h / 2) for x, y in pts])
+    elif kind == "triangle":
+        poly([(mx, y0), (x1, y1), (x0, y1)])
+    elif kind == "diamond":
+        poly([(mx, y0), (x1, my), (mx, y1), (x0, my)])
+    elif kind == "ribbon":  # a banner with folded ends, for names and dates
+        e = min(w * 0.12, h * 0.6)
+        poly([(x0, y0), (x1, y0), (x1 - e, my), (x1, y1), (x0, y1), (x0 + e, my)])
+    elif kind == "bubble":  # a speech bubble
+        bh = h * 0.78
+        if outline:
+            d.rounded_rectangle([x0, y0, x1, y0 + bh], radius=min(w, bh) * 0.3, outline=col, width=lw)
+        else:
+            d.rounded_rectangle([x0, y0, x1, y0 + bh], radius=min(w, bh) * 0.3, fill=col)
+        tail = [(x0 + w * 0.22, y0 + bh - lw), (x0 + w * 0.36, y0 + bh - lw), (x0 + w * 0.18, y1)]
+        if outline:
+            d.line(tail[1:] + [tail[0]], fill=col, width=lw, joint="curve")
+        else:
+            d.polygon(tail, fill=col)
+    elif kind == "arch":  # a rounded-top window
+        r = w / 2
+        if outline:
+            d.arc([x0, y0, x1, y0 + w], 180, 360, fill=col, width=lw)
+            d.line([(x0 + lw / 2, y0 + r), (x0 + lw / 2, y1), (x1 - lw / 2, y1), (x1 - lw / 2, y0 + r)], fill=col, width=lw)
+        else:
+            d.pieslice([x0, y0, x1, y0 + w], 180, 360, fill=col)
+            d.rectangle([x0, y0 + r, x1, y1], fill=col)
+    rot = float(it.get("rotate", 0) or 0)
+    if rot:
+        tile = tile.rotate(-rot, expand=True, resample=Image.BICUBIC)
+    layer.alpha_composite(tile, (int(cx - tile.width / 2), int(cy - tile.height / 2)))
+
+
+def _draw_decor(layer: Image.Image, design: dict, blocked: list, k: float, only: set | None = None) -> None:
+    """Decorations (all, or the ones whose index is in `only`), on a layer drawn k times bigger
+    (smooth edges after shrinking)."""
     W, H = layer.size
     m = min(W, H)
     d = ImageDraw.Draw(layer)
     for i, it in enumerate(design["decor"]):
+        if only is not None and i not in only:
+            continue
         t = it["type"]
         col = it.get("color", "#000000")
         op = float(it.get("opacity", 1) or 1)
@@ -694,6 +787,13 @@ def _draw_decor(layer: Image.Image, design: dict, blocked: list, k: float) -> No
                 d.rounded_rectangle(box, radius=rad, outline=_rgba(col, op), width=max(1, int(m * float(it.get("width", 0.006) or 0.006))))
             else:
                 d.rounded_rectangle(box, radius=rad, fill=_rgba(col, op))
+        elif t == "doodle":
+            x, y, sz = it.get("x", 0.5) * W, it.get("y", 0.5) * H, m * float(it.get("size", 0.12) or 0.12)
+            w = max(1, int(m * float(it.get("width", 0.007) or 0.007)))
+            _doodle(d, it.get("kind", "heart"), x, y, sz, math.radians(float(it.get("rotate", 0) or 0)), _rgba(col, op), w)
+        elif t == "shape":
+            _shape(layer, it, W, H, m)
+            d = ImageDraw.Draw(layer)
         elif t == "image":
             pic = load_asset(it.get("asset"))
             if pic is not None:
@@ -801,16 +901,40 @@ def _shape_mask(size: tuple[int, int], shape: str, radius: int) -> Image.Image:
 
 
 def render(design: dict, photo: Image.Image | None, size: tuple[int, int], values: dict | None = None,
-           preview: bool = False) -> Image.Image:
-    """The finished piece: background, photo (already the size of the window), decorations, texts."""
+           preview: bool = False, skip: str | None = None, only: str | None = None) -> Image.Image:
+    """The finished piece: background, decorations behind the photo, the photo (already the size
+    of its window), decorations, texts, frame picture.
+
+    Element keys: "photo", "t:<n>" (text n), "d:<n>" (decoration n), "bg", "overlay".
+    skip leaves one element out; only draws just that element on a see-through piece
+    (the design editor drags it smoothly over the rest)."""
     values = values or {}
     W, H = size
     m = min(W, H)
-    canvas = _background(design, size)
+
+    def want(key: str) -> bool:
+        return key == only if only is not None else key != skip
+
+    canvas = _background(design, size) if want("bg") else Image.new("RGBA", size, (0, 0, 0, 0))
     x0, y0, x1, y1 = photo_box_px(design, size)
     pw, ph = x1 - x0, y1 - y0
     pd = design["photo"]
-    if photo is not None:
+    under = {i for i, it in enumerate(design["decor"]) if it.get("under") and want(f"d:{i}")}
+    over = {i for i, it in enumerate(design["decor"]) if not it.get("under") and want(f"d:{i}")}
+    blocked_cache: list = []
+
+    def decor_layer(idx: set) -> None:
+        if not idx:
+            return
+        k = 3 if max(W, H) <= 1400 else 2
+        layer = Image.new("RGBA", (W * k, H * k), (0, 0, 0, 0))
+        if not blocked_cache:
+            blocked_cache.extend(_blocked(design, values, W, H, m, k, (x0, y0, x1, y1)))
+        _draw_decor(layer, design, blocked_cache, k, idx)
+        canvas.alpha_composite(layer.resize(size, Image.LANCZOS))
+
+    decor_layer(under)
+    if photo is not None and want("photo"):
         photo = photo.convert("RGBA")
         if photo.size != (pw, ph):
             from PIL import ImageOps
@@ -830,43 +954,104 @@ def render(design: dict, photo: Image.Image | None, size: tuple[int, int], value
         if bdr:
             frame = Image.new("RGBA", (pw + 2 * bdr, ph + 2 * bdr), _rgba(pd.get("border_color", "#ffffff")))
             fm = _shape_mask(frame.size, shape, radius + bdr) if (radius or shape != "rect") else None
-            canvas.paste(frame, (x0 - bdr, y0 - bdr), fm or frame)
+            canvas.alpha_composite(_masked(frame, fm), (x0 - bdr, y0 - bdr))
         if mask is not None:
             photo.putalpha(ImageChops.multiply(photo.getchannel("A"), mask))
         canvas.alpha_composite(photo, (x0, y0))
-    # decorations, drawn bigger then shrunk for smooth lines
-    if design["decor"]:
-        k = 3 if max(W, H) <= 1400 else 2
-        layer = Image.new("RGBA", (W * k, H * k), (0, 0, 0, 0))
-        gap = m * 0.02 * k
-        blocked = [(x0 * k - gap, y0 * k - gap, x1 * k + gap, y1 * k + gap)]
-        for t in design["texts"]:
-            if fill_text(t, values, True).strip():
-                bx, by, bw_, bh_ = t["box"]
-                blocked.append((bx * W * k, by * H * k, (bx + bw_) * W * k, (by + bh_) * H * k))
-        for it in design["decor"]:  # keep scattered doodles/confetti off the other decorations
-            cx, cy = float(it.get("x", 0.5)) * W * k, float(it.get("y", 0.5)) * H * k
-            if it["type"] in ("heart", "sparkle", "rainbow"):
-                s = float(it.get("size", 0.12) or 0.12) * m * k * 1.2
-                blocked.append((cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2))
-            elif it["type"] in ("cloud", "image"):
-                w_, h_ = float(it.get("w", 0.3)) * W * k, float(it.get("h", it.get("w", 0.3))) * H * k
-                blocked.append((cx - w_ / 2, cy - h_ / 2, cx + w_ / 2, cy + h_ / 2))
-            elif it["type"] == "line":
-                x_, y_, w_ = float(it.get("x", 0.3)) * W * k, float(it.get("y", 0.9)) * H * k, float(it.get("w", 0.4)) * W * k
-                blocked.append((x_ - m * k * 0.03, y_ - m * k * 0.04, x_ + w_ + m * k * 0.03, y_ + m * k * 0.04))
-            elif it["type"] == "swirl":
-                y_ = float(it.get("y", 0.9)) * H * k
-                s = float(it.get("size", 0.12) or 0.12) * m * k
-                blocked.append((0, y_ - s, W * k, y_ + s))
-        _draw_decor(layer, design, blocked, k)
-        canvas.alpha_composite(layer.resize(size, Image.LANCZOS))
-    for t in design["texts"]:
-        _draw_text(canvas, t, fill_text(t, values, preview))
-    ov = load_asset(design.get("overlay"))
+    decor_layer(over)
+    for i, t in enumerate(design["texts"]):
+        if want(f"t:{i}"):
+            _draw_text(canvas, t, fill_text(t, values, preview))
+    ov = load_asset(design.get("overlay")) if want("overlay") else None
     if ov is not None:
         canvas.alpha_composite(ov.resize(size, Image.LANCZOS))
-    return canvas.convert("RGB")
+    return canvas if only is not None else canvas.convert("RGB")
+
+
+def _masked(im: Image.Image, mask: Image.Image | None) -> Image.Image:
+    if mask is None:
+        return im
+    im = im.copy()
+    im.putalpha(ImageChops.multiply(im.getchannel("A"), mask))
+    return im
+
+
+def _blocked(design: dict, values: dict, W: int, H: int, m: int, k: int, pbox) -> list:
+    """Areas scattered doodles and confetti keep away from: the photo, the words, the other pictures."""
+    x0, y0, x1, y1 = pbox
+    gap = m * 0.02 * k
+    blocked = [(x0 * k - gap, y0 * k - gap, x1 * k + gap, y1 * k + gap)]
+    for t in design["texts"]:
+        if fill_text(t, values, True).strip():
+            bx, by, bw_, bh_ = t["box"]
+            blocked.append((bx * W * k, by * H * k, (bx + bw_) * W * k, (by + bh_) * H * k))
+    for it in design["decor"]:
+        cx, cy = float(it.get("x", 0.5)) * W * k, float(it.get("y", 0.5)) * H * k
+        if it["type"] in ("heart", "sparkle", "rainbow", "doodle"):
+            s = float(it.get("size", 0.12) or 0.12) * m * k * 1.2
+            blocked.append((cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2))
+        elif it["type"] in ("cloud", "image", "shape"):
+            w_, h_ = float(it.get("w", 0.3)) * W * k, float(it.get("h", it.get("w", 0.3))) * H * k
+            blocked.append((cx - w_ / 2, cy - h_ / 2, cx + w_ / 2, cy + h_ / 2))
+        elif it["type"] == "line":
+            x_, y_, w_ = float(it.get("x", 0.3)) * W * k, float(it.get("y", 0.9)) * H * k, float(it.get("w", 0.4)) * W * k
+            blocked.append((x_ - m * k * 0.03, y_ - m * k * 0.04, x_ + w_ + m * k * 0.03, y_ + m * k * 0.04))
+        elif it["type"] == "swirl":
+            y_ = float(it.get("y", 0.9)) * H * k
+            s = float(it.get("size", 0.12) or 0.12) * m * k
+            blocked.append((0, y_ - s, W * k, y_ + s))
+    return blocked
+
+
+def element_keys(design: dict) -> list[str]:
+    """Every element of a design, from the back to the front."""
+    keys = ["d:%d" % i for i, it in enumerate(design["decor"]) if it.get("under")] + ["photo"]
+    keys += ["d:%d" % i for i, it in enumerate(design["decor"]) if not it.get("under")]
+    keys += ["t:%d" % i for i in range(len(design["texts"]))]
+    return keys
+
+
+def _fit_photo_for(design: dict, size: tuple[int, int], photo: Image.Image | None) -> Image.Image:
+    from .imaging import crop_box
+
+    x0, y0, x1, y1 = photo_box_px(design, size)
+    src = photo if photo is not None else sample_photo()
+    box = crop_box(src.width, src.height, (x1 - x0) / (y1 - y0), (0.5, 0.45))
+    return src.crop(box).resize((x1 - x0, y1 - y0), Image.LANCZOS)
+
+
+def preview_size(piece_in: tuple[float, float], max_px: int) -> tuple[int, int]:
+    w_in, h_in = (float(v) for v in piece_in)
+    s = max_px / max(w_in, h_in)
+    return max(20, int(w_in * s)), max(20, int(h_in * s))
+
+
+def part_png(design: dict, piece_in, photo: Image.Image | None = None, values: dict | None = None,
+             max_px: int = 700, key: str = "photo") -> bytes:
+    """One element alone on a see-through piece (PNG), for dragging it in the editor."""
+    size = preview_size(piece_in, max_px)
+    ph = _fit_photo_for(design, size, photo) if key == "photo" else None
+    out = render(design, ph, size, values or {}, preview=True, only=key)
+    buf = io.BytesIO()
+    out.save(buf, "PNG", compress_level=1)
+    return buf.getvalue()
+
+
+def element_boxes(design: dict, piece_in, values: dict | None = None, max_px: int = 360) -> dict:
+    """Where each element is drawn ([x, y, w, h] as shares of the piece), for clicking and handles."""
+    size = preview_size(piece_in, max_px)
+    W, H = size
+    out = {}
+    ph = _fit_photo_for(design, size, None)
+    for key in element_keys(design):
+        if key == "photo":
+            x, y, w, h = design["photo"]["box"]
+            out[key] = [x, y, w, h]
+            continue
+        im = render(design, ph, size, values or {}, preview=True, only=key)
+        bb = im.getchannel("A").getbbox()
+        out[key] = [bb[0] / W, bb[1] / H, (bb[2] - bb[0]) / W, (bb[3] - bb[1]) / H] if bb else None
+    return {"size": [W, H], "boxes": out, "order": element_keys(design)}
 
 
 # ---------------------------------------------------------------------------
@@ -894,18 +1079,13 @@ _thumb_cache: dict[str, bytes] = {}
 
 
 def preview_jpeg(design: dict, piece_in: tuple[float, float], photo: Image.Image | None = None,
-                 values: dict | None = None, max_px: int = 600, quality: int = 85) -> bytes:
-    """Small JPEG of the design on one piece (with the sample photo when none is given)."""
-    from .imaging import crop_box
+                 values: dict | None = None, max_px: int = 600, quality: int = 85, skip: str | None = None) -> bytes:
+    """Small JPEG of the design on one piece (with the sample photo when none is given).
+    skip leaves out one element (the one being dragged in the editor)."""
 
-    w_in, h_in = (float(v) for v in piece_in)
-    s = max_px / max(w_in, h_in)
-    size = (max(20, int(w_in * s)), max(20, int(h_in * s)))
-    x0, y0, x1, y1 = photo_box_px(design, size)
-    src = photo if photo is not None else sample_photo()
-    box = crop_box(src.width, src.height, (x1 - x0) / (y1 - y0), (0.5, 0.45))
-    ph = src.crop(box).resize((x1 - x0, y1 - y0), Image.LANCZOS)
-    out = render(design, ph, size, values or {}, preview=True)
+    size = preview_size(piece_in, max_px)
+    ph = _fit_photo_for(design, size, photo)
+    out = render(design, ph, size, values or {}, preview=True, skip=skip)
     buf = io.BytesIO()
     out.save(buf, "JPEG", quality=quality)
     return buf.getvalue()

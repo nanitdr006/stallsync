@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/motion.js" defer></script>
 <script src="/static/dashboard.js" defer></script>
+<script src="/static/studio.js" defer></script>
 <script>(function () { var d = document.documentElement, t = localStorage.getItem("ss-theme") || "light", a = localStorage.getItem("ss-accent");
   if (t === "auto") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   d.dataset.theme = t; if (a && a !== "coral") d.dataset.accent = a; })();</script>
@@ -84,6 +85,7 @@
           <div class="tools">
           <button class="soft small-btn" id="selWaitingBtn" title="Select every photo that is waiting (A)">Select waiting</button>
           <button class="soft small-btn" id="lookAllBtn" title="Change the colour of all photos not printed yet">🎨 Colour for all</button>
+          <button class="soft small-btn" data-open-folder="hotfolder" title="Open the hot folder: paste or drop photos into it and they appear here">📂 Hot folder</button>
           <label class="sizer" title="Photo size"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><input type="range" id="cardSize" min="150" max="320" value="200"></label>
           <button class="ghost kbd-btn" id="keysBtn" title="Keyboard shortcuts (?)">⌨</button>
           </div>
@@ -93,6 +95,7 @@
           <div class="empty-art"><img src="/static/brand/mark.webp" alt=""><i></i><i></i></div>
           <h3>Waiting for the first photo</h3>
           <p>Take a picture with the Canon camera, or scan the phone QR on <a data-goto="devices">Phones &amp; cameras</a>. Photos appear here in about a second.</p>
+          <p><button class="soft" data-open-folder="hotfolder">📂 Open the hot folder</button> <span class="muted small">Paste photos into it and they come here too.</span></p>
         </div>
         <div class="bulkbar" id="bulkbar" hidden>
           <b id="selCount">0 selected</b>
@@ -138,7 +141,7 @@
       <div class="sheet-grid" id="queueSheets"></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h2>Recent sheets</h2></div>
+      <div class="panel-head"><h2>Recent sheets</h2><div class="grow"></div><button class="soft small-btn" id="jobsClear" hidden title="Delete every printed and cancelled sheet from this list">🗑 Delete printed sheets</button></div>
       <div class="jobs" id="jobs"><p class="muted">No sheets printed yet.</p></div>
     </div>
   </section>
@@ -217,8 +220,8 @@
 
   <!-- ---------- Products ---------- -->
   <section class="page" id="page-products">
-    <div class="page-head"><h1>Sizes &amp; sheets</h1><div class="grow"></div><button class="primary" id="newProductBtn">+ New size</button></div>
-    <p class="lead">Each size is one magnet or print size with its paper, price and design. Dear Moments fits as many as possible on each sheet.</p>
+    <div class="page-head"><h1>Sizes &amp; sheets</h1><div class="grow"></div><button class="soft" id="mixedBtn">▦ Mixed sheet</button><button class="primary" id="newProductBtn">+ New size</button></div>
+    <p class="lead">Each size is one magnet or print size with its paper, price and design. Dear Moments fits as many as possible on each sheet, or puts different sizes together on a mixed sheet.</p>
     <div class="products-layout">
       <div class="product-list" id="productList"></div>
       <div class="panel editor" id="editor">
@@ -241,6 +244,15 @@
               <label class="field"><span>Height <i class="u"></i></span><input id="p_h" type="number" step="0.01" min="0.3"></label>
               <button class="soft swap" id="p_swap" title="Swap width and height">⇄</button>
             </div>
+            <h3>White space round the photo <span class="muted small">(polaroid style: more below)</span></h3>
+            <div class="quick" id="frameQuick"><button data-fq="none">None</button><button data-fq="even">Even border</button><button data-fq="polaroid">Polaroid style</button><button data-fq="bottom">Strip below only</button></div>
+            <div class="field-row frame-row">
+              <label class="field"><span>Top <i class="u"></i></span><input id="p_ft" type="number" step="0.01" min="0"></label>
+              <label class="field"><span>Bottom <i class="u"></i></span><input id="p_fb" type="number" step="0.01" min="0"></label>
+              <label class="field"><span>Left <i class="u"></i></span><input id="p_fl" type="number" step="0.01" min="0"></label>
+              <label class="field"><span>Right <i class="u"></i></span><input id="p_fr" type="number" step="0.01" min="0"></label>
+            </div>
+            <p class="muted small" id="frameNote"></p>
             <h3>Sheet</h3>
             <div class="field-row">
               <label class="field" style="flex-basis:100%"><span>Paper</span><select id="p_preset"></select></label>
@@ -262,10 +274,17 @@
               <label class="field"><span>Columns</span><input id="p_cols" type="number" min="1" max="30"></label>
               <label class="field"><span>Rows</span><input id="p_rows" type="number" min="1" max="30"></label>
             </div>
+            <div class="field-row">
+              <label class="field"><span>Where photos sit on a sheet that is not full</span>
+                <div class="seg small" id="p_align"><button data-al="top">Top</button><button data-al="middle">Middle</button><button data-al="bottom">Bottom</button></div></label>
+              <label class="field"><span>Cutting lines</span><select id="p_cutstyle">
+                <option value="none">None</option><option value="edge">Marks in the sheet margin</option><option value="corners">Marks at every corner</option>
+                <option value="outline">Thin line round each piece</option><option value="dashed">Dashed line round each piece</option></select></label>
+            </div>
             <div class="checks">
               <label><input type="checkbox" id="p_rotate"> Turn pieces if more fit</label>
-              <label><input type="checkbox" id="p_cut"> Cut marks</label>
               <label><input type="checkbox" id="p_sheetlabel"> Small sheet number at the bottom</label>
+              <label title="Pieces of this size share the mixed sheet with other sizes marked like this"><input type="checkbox" id="p_mix"> Print on the <b>mixed sheet</b> with other sizes</label>
             </div>
             <details class="adv">
               <summary>Photo options</summary>
@@ -289,6 +308,8 @@
             <p class="problem" id="p_problem"></p>
           </div>
           <div class="preview">
+            <div class="piece-pv"><svg id="pieceSvg" viewBox="0 0 10 10"></svg><span class="muted small" id="pieceTxt"></span></div>
+            <div class="seg tiny pv-mode" id="pvMode"><button data-pv="full" class="on">Full sheet</button><button data-pv="part">Part-full sheet</button></div>
             <div class="preview-stage"><svg id="sheetSvg" viewBox="0 0 100 100"></svg></div>
             <div class="preview-count"><b id="pvCount">–</b><span id="pvText">pieces per sheet</span></div>
             <div class="muted small center" id="pvDetail"></div>
@@ -422,15 +443,46 @@
     <div class="cols2">
       <div class="panel">
         <h2>Canon camera over Wi-Fi (FTP)</h2>
+        <p class="muted small">For Canon cameras with <b>FTP transfer</b> (EOS R5, R5 II, R6 II, R3, R1…). For the EOS R100, R50, R10, R8, M50 and other cameras without FTP, see <b>Canon over Wi-Fi with EOS Utility</b> below.</p>
         <div id="ftpInfo"></div>
         <h3>Camera logins</h3>
         <div class="ftp-users" id="ftpUsers"></div>
         <div class="row-btns"><button class="soft" id="ftpAdd">+ Add camera</button><div class="grow"></div><button class="primary" id="ftpSave">Save logins</button></div>
       </div>
       <div class="panel">
-        <h2>Camera on USB cable</h2>
-        <p class="muted">Set Canon EOS Utility (or any tether app) to save into this folder. Photos there are picked up at once.</p>
+        <h2>Hot folder</h2>
+        <p class="muted">Every photo saved, copied or pasted into this folder appears in Live photos at once. Canon EOS Utility (USB cable or Wi-Fi) saves here.</p>
         <div id="hotFolders"></div>
+        <div class="row-btns"><button class="primary" data-open-folder="hotfolder">📂 Open hot folder</button><button class="soft" id="hotCopy">Copy the folder path</button></div>
+        <p class="muted small">The folder opens on this laptop. Subfolders work too.</p>
+      </div>
+    </div>
+    <div class="panel guide-panel" id="eosWifiGuide">
+      <div class="panel-head"><h2>Canon over Wi-Fi with EOS Utility</h2><span class="muted small">EOS R100, R50, R10, R8, R7, M50, 200D, 90D… (cameras without FTP). No internet needed.</span></div>
+      <div class="guide-cols">
+        <div><h3><span class="step-n">1</span>Router &amp; laptop</h3>
+          <ul><li>Use your own travel router (the stall Wi-Fi above), not the venue's Wi-Fi.</li>
+          <li>Connect the laptop to the router with a <b>LAN cable</b> if you can.</li>
+          <li>The R100 uses <b>2.4 GHz</b> only: keep 2.4 GHz on, fixed channel 1, 6 or 11, 20 MHz width.</li>
+          <li>In Windows set the stall Wi-Fi to <b>Private network</b>.</li>
+          <li>Install <b>Canon EOS Utility</b> at home (it needs internet only once to download).</li></ul></div>
+        <div><h3><span class="step-n">2</span>Pair the camera (once)</h3>
+          <ul><li>Camera: <b>Wireless settings → Wi-Fi settings → Wi-Fi: Enable</b>.</li>
+          <li><b>Wi-Fi/Bluetooth connection → Remote control (EOS Utility) → Add a device</b>.</li>
+          <li>Choose your stall Wi-Fi, type its password, IP address: <b>Auto</b>.</li>
+          <li>Laptop: open EOS Utility → <b>Pairing over Wi-Fi/LAN</b> → pick the camera → press <b>OK</b> on the camera.</li></ul></div>
+        <div><h3><span class="step-n">3</span>Send photos to Dear Moments</h3>
+          <ul><li>In EOS Utility click <b>Remote Shooting</b>.</li>
+          <li><b>Preferences → Destination Folder</b>: choose the hot folder <code class="hot-path"></code></li>
+          <li><b>Preferences → Linked Software: None</b>.</li>
+          <li>Camera: image quality <b>JPEG M</b> (smaller files arrive faster), <b>Auto power off: Disable</b>, Bluetooth off.</li>
+          <li>Shoot: each photo appears in Live photos in 2–4 seconds.</li></ul></div>
+        <div><h3><span class="step-n">4</span>So it never drops</h3>
+          <ul><li>Router within 3–5 m of you, up high.</li>
+          <li>Laptop charging, Sleep: <b>Never</b>. Keep EOS Utility open.</li>
+          <li>Carry 3 spare camera batteries (Wi-Fi uses more).</li>
+          <li>Phone hotspot off, and untick <b>Connect automatically</b> on other Wi-Fi networks.</li>
+          <li>If it drops: close EOS Utility, turn the camera off and on, open EOS Utility, Remote Shooting.</li></ul></div>
       </div>
     </div>
   </section>
@@ -523,8 +575,20 @@
         </div>
       </div>
       <div class="ed-pane center" id="edCrop" hidden>
-        <div class="crop-wrap" id="cropWrap"><img id="cropImg" alt=""><div class="crop-box" id="cropBox"></div></div>
-        <div class="crop-tools"><span class="muted">Zoom</span><input type="range" id="cropZoom" min="0.15" max="1" step="0.01" value="1"><span class="muted small">Drag the box to move it.</span><button class="soft" id="cropAuto">Auto crop</button></div>
+        <div class="crop-layout">
+          <div class="crop-wrap" id="cropWrap"><img id="cropImg" alt=""><div class="crop-box" id="cropBox"></div></div>
+          <div class="crop-result"><span class="muted small">How it prints</span><div class="crop-result-img"><img id="cropResult" alt=""><div class="spinner" id="cropSpin" hidden></div></div></div>
+        </div>
+        <div class="crop-tools">
+          <button class="soft icon-btn" data-crop="out" title="Zoom out">−</button>
+          <input type="range" id="cropZoom" min="1" max="6" step="0.01" value="1" title="Zoom">
+          <button class="soft icon-btn" data-crop="in" title="Zoom in">+</button>
+          <b class="crop-pct" id="cropPct">100%</b>
+          <span class="nudge" title="Move the photo in the frame"><button data-crop="left" title="Left">←</button><button data-crop="up" title="Up">↑</button><button data-crop="down" title="Down">↓</button><button data-crop="right" title="Right">→</button></span>
+          <button class="soft" data-crop="center">Centre</button>
+          <button class="soft" id="cropAuto">Auto crop</button>
+        </div>
+        <p class="muted small center">Drag the bright frame to choose the part that prints. Scroll, pinch or use + − to zoom, the arrows (or arrow keys) to move it left, right, up and down.</p>
       </div>
     </div>
     <footer>
@@ -537,25 +601,100 @@
   </div>
 </div>
 
-<!-- design editor -->
-<div class="modal" id="designEditor">
+<!-- ready-made sizes -->
+<div class="modal" id="sizeLib">
   <div class="dialog xwide">
-    <header><h2 id="deTitle">Design</h2><div class="grow"></div>
-      <select id="deSize" title="Preview size"></select>
-      <select id="dePhoto" title="Preview photo"></select>
-      <button class="ghost" data-close>✕</button></header>
-    <div class="body de-body">
-      <div class="de-preview"><img id="deImg" alt=""><div class="spinner" id="deSpin" hidden></div>
-        <div class="muted small center">Exactly as it prints. Dashed text is a placeholder: it shows only in previews.</div></div>
-      <div class="de-side">
-        <div class="seg small wide" id="deTabs"><button data-t="basics" class="on">Basics</button><button data-t="photo">Photo</button><button data-t="texts">Words</button><button data-t="decor">Decorations</button></div>
-        <div class="de-pane" id="de_basics"></div>
-        <div class="de-pane" id="de_photo" hidden></div>
-        <div class="de-pane" id="de_texts" hidden></div>
-        <div class="de-pane" id="de_decor" hidden></div>
+    <header><h2>New size</h2><div class="grow"></div><input id="libSearch" class="lib-search" placeholder="Search: polaroid, visiting card, passport…"><button class="ghost" data-close>✕</button></header>
+    <div class="body lib-body">
+      <div class="lib-groups seg" id="libGroups"></div>
+      <div class="lib-grid" id="libGrid"></div>
+    </div>
+    <footer><span class="muted small">Pick a ready-made size, then change anything you like before you save it.</span><div class="grow"></div><button class="soft" id="libBlank">Blank custom size</button></footer>
+  </div>
+</div>
+
+<!-- mixed sheet -->
+<div class="modal" id="mixedModal">
+  <div class="dialog wide">
+    <header><h2>Mixed sheet</h2><span class="muted small">Different sizes printed together on the same paper</span><div class="grow"></div><button class="ghost" data-close>✕</button></header>
+    <div class="body mixed-body">
+      <div class="mixed-form">
+        <h3>Sizes on the mixed sheet</h3>
+        <div class="mix-sizes" id="mixSizes"></div>
+        <p class="muted small">Photos of these sizes wait on one shared sheet and print together. Every other size keeps its own sheets.</p>
+        <h3>Paper</h3>
+        <div class="field-row">
+          <label class="field grow2"><span>Paper</span><select id="mx_preset"></select></label>
+          <label class="field"><span>Turn</span><select id="mx_orient"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
+        </div>
+        <div class="field-row" id="mxCustomRow" hidden>
+          <label class="field"><span>Sheet width (in)</span><input id="mx_sw" type="number" step="0.01" min="1"></label>
+          <label class="field"><span>Sheet height (in)</span><input id="mx_sh" type="number" step="0.01" min="1"></label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>Margin (in)</span><input id="mx_margin" type="number" step="0.01" min="0"></label>
+          <label class="field"><span>Gap (in)</span><input id="mx_gap" type="number" step="0.01" min="0"></label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>Where photos sit</span><div class="seg small" id="mx_align"><button data-al="top">Top</button><button data-al="middle">Middle</button><button data-al="bottom">Bottom</button></div></label>
+          <label class="field"><span>Cutting lines</span><select id="mx_cut">
+            <option value="none">None</option><option value="edge">Marks in the sheet margin</option><option value="corners">Marks at every corner</option>
+            <option value="outline">Thin line round each piece</option><option value="dashed">Dashed line round each piece</option></select></label>
+        </div>
+        <div class="checks"><label><input type="checkbox" id="mx_rotate"> Turn pieces to fit more</label><label><input type="checkbox" id="mx_label"> Small sheet number at the bottom</label></div>
+        <p class="problem" id="mx_problem"></p>
+      </div>
+      <div class="mixed-pv">
+        <div class="preview-stage"><svg id="mixSvg" viewBox="0 0 100 100"></svg></div>
+        <div class="muted small center" id="mixTxt">Example: two photos of each size</div>
       </div>
     </div>
+    <footer><div class="grow"></div><button class="primary" id="mx_save">Save mixed sheet</button></footer>
+  </div>
+</div>
+
+<!-- design editor (drag and drop) -->
+<div class="modal" id="designEditor">
+  <div class="dialog studio">
+    <header><h2 id="deTitle">Design</h2>
+      <div class="de-hist"><button class="ghost" id="deUndo" title="Undo (Ctrl+Z)" disabled>↶</button><button class="ghost" id="deRedo" title="Redo (Ctrl+Y)" disabled>↷</button></div>
+      <div class="grow"></div>
+      <label class="de-pick"><span>Size</span><select id="deSize" title="Piece size to design on"></select></label>
+      <label class="de-pick"><span>Photo</span><select id="dePhoto" title="Photo shown in the preview"></select></label>
+      <button class="ghost" data-close>✕</button></header>
+    <div class="body de-body">
+      <nav class="de-rail" id="deRail">
+        <button data-rail="templates"><i>▦</i><span>Templates</span></button>
+        <button data-rail="text"><i class="t">T</i><span>Text</span></button>
+        <button data-rail="elements" class="on"><i>◆</i><span>Elements</span></button>
+        <button data-rail="uploads"><i>⇪</i><span>Uploads</span></button>
+        <button data-rail="background"><i>🎨</i><span>Background</span></button>
+        <button data-rail="layers"><i>☰</i><span>Layers</span></button>
+      </nav>
+      <div class="de-drawer" id="deDrawer"></div>
+      <div class="de-stage" id="deStage">
+        <div class="de-scroll" id="deScroll">
+          <div class="de-canvas" id="deCanvas">
+            <img id="deImg" alt="" draggable="false">
+            <img id="dePart" alt="" draggable="false" hidden>
+            <div class="de-guides" id="deGuides"></div>
+            <div class="de-sel" id="deSel" hidden>
+              <i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i>
+              <b data-h="rot" title="Turn">⟳</b>
+            </div>
+            <div class="spinner" id="deSpin" hidden></div>
+          </div>
+        </div>
+        <div class="de-float" id="deFloat" hidden>
+          <button data-act="dup" title="Duplicate (Ctrl+D)">⧉</button><button data-act="fwd" title="Bring forward">⬆</button><button data-act="back" title="Send backward">⬇</button><button data-act="del" title="Delete (Del)">🗑</button>
+        </div>
+        <div class="de-stagebar"><span class="muted small" id="deHint">Click something to change it. Drag to move it, pull a corner to resize, ⟳ to turn.</span><div class="grow"></div>
+          <button class="ghost" id="deZoomOut" title="Zoom out">−</button><b id="deZoomTxt">Fit</b><button class="ghost" id="deZoomIn" title="Zoom in">+</button></div>
+      </div>
+      <aside class="de-props" id="deProps"></aside>
+    </div>
     <footer><button class="danger" id="deDelete">Delete</button><span class="muted small" id="deNote"></span><div class="grow"></div>
+      <span class="muted small">Exactly as it prints. Dashed words are examples: they show only here.</span>
       <button class="soft" id="deCopy">Save as a copy</button><button class="primary" id="deSave">Save design</button></footer>
   </div>
 </div>

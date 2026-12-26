@@ -28,8 +28,12 @@ PRODUCT_BASE: dict = {
     "template": "",  # optional PNG frame with a transparent window (older, simpler than a design)
     "template_landscape": "",
     "photo_area": [0, 0, 1, 1],
+    # white space around the photo, inches: [top, right, bottom, left] (polaroid style: more below)
+    "frame_in": [0, 0, 0, 0],
+    "mix": False,  # True = printed on the shared mixed sheet together with other sizes
+    "kind": "",  # what the size is for (magnet, instant photo, visiting card...), for the size library
     "text": {"enabled": False, "content": "{event} | {date}", "area": [0, 0.9, 1, 0.1],
-             "size_pt": 9, "color": "#ffffff"},
+             "size_pt": 9, "color": "#ffffff", "in_frame": True},
     "sheet": {
         "preset": "A4",  # A4, A3, A5, A6, Letter, Legal, 4x6, 5x7, ... or Custom
         "size_in": [8.27, 11.69],  # used when preset is Custom
@@ -39,8 +43,24 @@ PRODUCT_BASE: dict = {
         "layout": "auto",  # auto = as many as fit, or [columns, rows]
         "rotate": True,  # allow turning pieces 90 degrees if more fit
         "cut_marks": True,
+        "cut_style": "edge",  # edge = marks in the margin, corners = at each piece, outline / dashed = round each piece
+        "align": "top",  # where a part-full sheet's pieces go: top | middle | bottom
         "label": True,  # small "sheet 12 · photos #34 #35" line in the bottom margin
     },
+}
+
+# one shared sheet for every size marked "mix": different sizes printed together
+MIXED_SHEET_BASE: dict = {
+    "preset": "A4",
+    "size_in": [8.27, 11.69],
+    "orientation": "portrait",  # portrait | landscape
+    "margin_in": 0.2,
+    "gap_in": 0.12,
+    "rotate": True,
+    "align": "top",
+    "cut_marks": True,
+    "cut_style": "corners",
+    "label": True,
 }
 
 
@@ -99,6 +119,7 @@ DEFAULTS: dict = {
     },
     "active_product": "magnet_2_5x3_5_a4",
     "products": DEFAULT_PRODUCTS,
+    "mixed_sheet": MIXED_SHEET_BASE,
     "adjust": {  # colour look for new photos (each photo can also have its own)
         "preset": "none",  # none | vivid | warm | cool | indoor | outdoor | soft | bw | sepia
         "auto": False,  # auto-fix dull or dark photos (auto contrast)
@@ -228,6 +249,23 @@ def normalize_product(p: dict) -> dict:
     return out
 
 
+def normalize_mixed(m: dict) -> dict:
+    """The mixed sheet with every key, its size in step with its paper name."""
+    from .layout import SHEET_PRESETS
+
+    out = deep_merge(MIXED_SHEET_BASE, m or {})
+    if out.get("preset") in SHEET_PRESETS:
+        w, h, _, _ = SHEET_PRESETS[out["preset"]]
+        out["size_in"] = [w, h]
+    else:
+        out["preset"] = "Custom"
+    if out.get("orientation") not in ("portrait", "landscape"):
+        out["orientation"] = "portrait"
+    if out.get("align") not in ("top", "middle", "bottom"):
+        out["align"] = "top"
+    return out
+
+
 def product_problems(p: dict) -> list[str]:
     """Return human readable problems with a product definition (empty = OK)."""
     from .layout import layout_problems
@@ -252,6 +290,16 @@ def product_problems(p: dict) -> list[str]:
         problems.append("the white border is too wide for this piece")
     if margin < 0 or gap < 0:
         problems.append("margin and gap cannot be negative")
+    try:
+        ft, fr, fb, fl = (float(v or 0) for v in (p.get("frame_in") or [0, 0, 0, 0]))
+    except (TypeError, ValueError):
+        ft = fr = fb = fl = -1
+    if min(ft, fr, fb, fl) < 0:
+        problems.append("the white space round the photo cannot be negative")
+    elif ft + fb + 2 * border >= ph - 0.1 or fl + fr + 2 * border >= pw - 0.1:
+        problems.append("the white space round the photo leaves no room for the photo")
+    if (p.get("sheet") or {}).get("align", "top") not in ("top", "middle", "bottom"):
+        problems.append("sheet align must be top, middle or bottom")
     if p.get("crop", "center") not in CROP_MODES:
         problems.append(f"crop must be one of {', '.join(CROP_MODES)}")
     if not problems:
@@ -326,6 +374,7 @@ class Config:
         with self.lock:
             merged = deep_merge(DEFAULTS, raw)
             merged["products"] = {pid: normalize_product(prod) for pid, prod in merged["products"].items()}
+            merged["mixed_sheet"] = normalize_mixed(merged.get("mixed_sheet") or {})
             self.data = merged
             self.validate()
         if changed:
@@ -362,6 +411,14 @@ class Config:
             probs = product_problems(p)
             if probs:
                 raise ConfigError(f"product '{pid}': " + "; ".join(probs))
+        mixed = d.get("mixed_sheet") or {}
+        if any(p.get("mix") for p in d["products"].values()):
+            from .layout import pack_mixed
+
+            for pid, p in d["products"].items():
+                if p.get("mix") and not pack_mixed(mixed, [tuple(p["size_in"])]):
+                    raise ConfigError(f"{p.get('label', pid)} does not fit on the mixed sheet "
+                                      f"({mixed.get('preset')}, {mixed.get('margin_in')} in margins)")
 
     def save(self) -> None:
         with self.lock:
@@ -384,6 +441,8 @@ class Config:
                     if "sheet" in (prod or {}):
                         merged["sheet"] = deep_merge(old["products"].get(pid, {}).get("sheet", {}), prod["sheet"])
                     new["products"][pid] = normalize_product(merged)
+            if "mixed_sheet" in changes:
+                new["mixed_sheet"] = normalize_mixed(new.get("mixed_sheet") or {})
             self.data = new
             try:
                 self.validate()

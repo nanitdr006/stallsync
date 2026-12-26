@@ -65,6 +65,8 @@ class DB:
             cols = {r[1] for r in self.conn.execute("PRAGMA table_info(jobs)")}
             if "printer" not in cols:
                 self.conn.execute("ALTER TABLE jobs ADD COLUMN printer TEXT")
+            if "deleted" not in cols:  # v3.7: printed sheets can be taken off the list (sales keep them)
+                self.conn.execute("ALTER TABLE jobs ADD COLUMN deleted INTEGER DEFAULT 0")
             pcols = {r[1] for r in self.conn.execute("PRAGMA table_info(photos)")}
             if "adjust" not in pcols:  # v3.1: colour look per photo
                 self.conn.execute("ALTER TABLE photos ADD COLUMN adjust TEXT")
@@ -172,11 +174,14 @@ class DB:
         cols = ", ".join(f"{k}=?" for k in fields)
         self.x(f"UPDATE jobs SET {cols} WHERE id=?", (*fields.values(), jid))
 
-    def jobs(self, limit: int = 30, status: str | None = None) -> list[dict]:
+    def jobs(self, limit: int = 30, status: str | None = None, shown_only: bool = False) -> list[dict]:
+        """Sheets, newest first. shown_only leaves out sheets deleted from the list
+        (they still count in the sales report)."""
+        hide = " AND COALESCE(deleted, 0)=0" if shown_only else ""
         if status:
-            rows = self.q("SELECT * FROM jobs WHERE status=? ORDER BY id DESC LIMIT ?", (status, limit))
+            rows = self.q(f"SELECT * FROM jobs WHERE status=?{hide} ORDER BY id DESC LIMIT ?", (status, limit))
         else:
-            rows = self.q("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,))
+            rows = self.q(f"SELECT * FROM jobs WHERE 1=1{hide} ORDER BY id DESC LIMIT ?", (limit,))
         for r in rows:
             r["photo_ids"] = json.loads(r["photo_ids"])
         return rows

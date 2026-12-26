@@ -331,56 +331,61 @@ $("#keysBtn").onclick = () => $("#keysModal").classList.add("open");
 const hashStr = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 function sheetProducts() { return S.state?.products || {}; }
 function bucketOf(pid) { return (S.queue?.buckets || []).find((b) => b.product === pid); }
+const MIX = "_mix";
+// the queue a size's pieces wait in: its own sheets, or the shared mixed sheet
+const queueKey = (pid) => (sheetProducts()[pid]?.mix && sheetProducts()[MIX] ? MIX : pid);
 function currentSheetProduct() {
   const prods = sheetProducts();
-  if (S.sheetProd && prods[S.sheetProd]) return S.sheetProd;
+  if (S.sheetProd && prods[S.sheetProd] && !(prods[S.sheetProd].mix && prods[MIX])) return S.sheetProd;
   const fullest = [...(S.queue?.buckets || [])].sort((a, b) => b.pending - a.pending)[0];
-  return fullest?.product || S.state?.active_product || Object.keys(prods)[0];
+  return queueKey(fullest?.product || S.state?.active_product || Object.keys(prods)[0]);
 }
 // show the sheets of the size the operator just added to
-function followProduct(pid) { if (pid && sheetProducts()[pid]) { S.sheetProd = pid; renderSheet(); } }
-const sheetName = (prod) => `${shortSize(prod)} in · ${prod.sheet || "sheet"}`;
+function followProduct(pid) { const k = pid && queueKey(pid); if (k && sheetProducts()[k]) { S.sheetProd = k; renderSheet(); } }
+const sheetName = (prod) => prod.mixed ? `Mixed sizes · ${prod.sheet || "sheet"}` : `${shortSize(prod)} in · ${prod.sheet || "sheet"}`;
 function sheetState(pid) {
   const prod = sheetProducts()[pid];
-  const ids = bucketOf(pid)?.photo_ids || [];
-  return pid + "|" + ids.map((id) => `${id}.${S.photos.get(id)?._v || 0}`).join(",") + "|" + (S.settings?.config?.print?.mirror ? 1 : 0) + "|" + (prod ? prod.slots + prod.sheet_in : "");
+  const b = bucketOf(pid);
+  const ids = b?.photo_ids || [];
+  return pid + "|" + ids.map((id) => `${id}.${S.photos.get(id)?._v || 0}`).join(",") + "|" + (S.settings?.config?.print?.mirror ? 1 : 0)
+    + "|" + (prod ? `${prod.slots}${prod.sheet_in}${prod.align}` : "") + "|" + hashStr(JSON.stringify((b?.plan || []).map((p) => p.boxes)));
 }
+const ALIGN_TXT = { top: "Top", middle: "Middle", bottom: "Bottom" };
 function sheetCardsHTML(pid, { emptyCard = true } = {}) {
   const prod = sheetProducts()[pid]; if (!prod) return "";
-  const slots = Math.max(1, prod.slots || 1);
-  const ids = bucketOf(pid)?.photo_ids || [];
-  if (!ids.length && !emptyCard) return "";
-  const [sw, sh] = prod.sheet_in, [pw, ph] = prod.piece_in || [0, 0];
-  const n = Math.max(1, Math.ceil(ids.length / slots));
+  const b = bucketOf(pid), plan = b?.plan || [];
+  if (!plan.length && !emptyCard) return "";
+  const [sw, sh] = prod.sheet_in;
+  const sheets = plan.length ? plan : [{ idx: [], ids: [], boxes: [], full: false }];
+  const n = sheets.length, slots = prod.slots;
+  const align = prod.align || "top";
   let html = "";
-  for (let s = 0; s < n; s++) {
-    const part = ids.slice(s * slots, (s + 1) * slots);
+  sheets.forEach((part, s) => {
     const key = hashStr(sheetState(pid) + "#" + s);
-    const full = part.length >= slots;
-    const hits = part.map((id, i) => {
-      const c = (prod.cells || [])[i]; if (!c) return "";
-      return `<button data-i="${s * slots + i}" title="Photo #${id}: click to take it off this sheet" style="left:${(c[0] / sw) * 100}%;top:${(c[1] / sh) * 100}%;width:${(pw / sw) * 100}%;height:${(ph / sh) * 100}%"></button>`;
-    }).join("");
+    const count = part.ids.length, full = !!part.full;
+    const hits = part.boxes.map((bx, i) => `<button data-i="${part.idx[i]}" title="Photo #${part.ids[i]}: click to take it off this sheet" style="left:${(bx[0] / sw) * 100}%;top:${(bx[1] / sh) * 100}%;width:${(bx[2] / sw) * 100}%;height:${(bx[3] / sh) * 100}%"></button>`).join("");
     html += `<div class="sheet-card ${full ? "full" : ""}" data-pid="${esc(pid)}" data-sheet="${s}">
       <div class="sc-head"><b>${n > 1 ? `Sheet ${s + 1} of ${n}` : "Sheet"}</b><span class="muted small">${esc(sheetName(prod))}</span>
-        <span class="sc-count">${part.length} / ${slots}</span>${full ? '<span class="sc-full">Full</span>' : ""}</div>
+        <span class="sc-count">${prod.mixed ? `${count} piece${count === 1 ? "" : "s"}` : `${count} / ${slots}`}</span>${full ? '<span class="sc-full">Full</span>' : ""}</div>
       <div class="sc-stage"><div class="sc-img" style="aspect-ratio:${sw} / ${sh};width:min(100%, calc(var(--sc-h) * ${sw / sh}))"><img src="/api/sheet/preview.jpg?product=${encodeURIComponent(pid)}&sheet=${s}&k=${key}" alt="Sheet preview"><div class="sc-hits">${hits}</div></div></div>
-      ${part.length ? "" : `<div class="muted small">Empty: ${slots} pieces of ${sizeText(prod.size_in)} fit. Press <b>Print</b> on a photo to add it.</div>`}
-      <div class="sc-btns"><button class="primary" data-sheet-act="print" ${part.length ? "" : "disabled"}>${full ? "Print" : "Print now"}${n > 1 ? " sheet " + (s + 1) : ""}</button>
-        <a class="btn soft${part.length ? "" : " disabled"}" ${part.length ? `href="/api/sheet/pdf?product=${encodeURIComponent(pid)}&sheet=${s}" download` : ""} title="Download this sheet as a PDF without printing it">⬇ PDF</a>
-        <button class="soft" data-sheet-act="clear" ${part.length ? "" : "disabled"} title="Take every photo off this sheet">Clear</button></div>
+      ${count ? "" : `<div class="muted small">${prod.mixed ? "Empty: photos of every size marked <b>Mixed sheet</b> share this sheet." : `Empty: ${slots} pieces of ${sizeText(prod.size_in)} fit.`} Press <b>Print</b> on a photo to add it.</div>`}
+      <div class="sc-place" title="Where the photos sit on a sheet that is not full"><span class="muted small">Place</span><div class="seg tiny" data-align-for="${esc(pid)}">${Object.entries(ALIGN_TXT).map(([k, t]) => `<button data-align="${k}" class="${k === align ? "on" : ""}">${t}</button>`).join("")}</div></div>
+      <div class="sc-btns"><button class="primary" data-sheet-act="print" ${count ? "" : "disabled"}>${full ? "Print" : "Print now"}${n > 1 ? " sheet " + (s + 1) : ""}</button>
+        <a class="btn soft${count ? "" : " disabled"}" ${count ? `href="/api/sheet/pdf?product=${encodeURIComponent(pid)}&sheet=${s}" download` : ""} title="Download this sheet as a PDF without printing it">⬇ PDF</a>
+        <button class="soft" data-sheet-act="clear" ${count ? "" : "disabled"} title="Take every photo off this sheet">Clear</button></div>
     </div>`;
-  }
+  });
   return html;
 }
 function renderSheet() {
   const q = S.queue, prods = sheetProducts();
   if (!q || !Object.keys(prods).length) return;
   const pid = currentSheetProduct(); if (!prods[pid]) return;
-  // one tab per size; sizes with pieces waiting show how many
-  const tabs = Object.entries(prods).map(([k, v]) => {
+  // one tab per sheet: each size, and the mixed sheet in place of the sizes that share it
+  const tabs = Object.entries(prods).filter(([, v]) => !(v.mix && prods[MIX])).map(([k, v]) => {
     const n = bucketOf(k)?.pending || 0;
-    return `<button data-prod="${esc(k)}" class="${k === pid ? "on" : ""} ${n ? "has" : ""}" title="${esc(v.label)}">${esc(shortSize(v))} <small>${esc(v.sheet || "")}</small>${n ? `<span class="n">${n}</span>` : ""}</button>`;
+    const name = v.mixed ? "Mixed" : shortSize(v);
+    return `<button data-prod="${esc(k)}" class="${k === pid ? "on" : ""} ${n ? "has" : ""}" title="${esc(v.label)}">${esc(name)} <small>${esc(v.sheet || "")}</small>${n ? `<span class="n">${n}</span>` : ""}</button>`;
   }).join("");
   if ($("#sheetTabs").dataset.html !== tabs) { $("#sheetTabs").innerHTML = tabs; $("#sheetTabs").dataset.html = tabs; }
   const key = sheetState(pid);
@@ -407,6 +412,18 @@ function renderQueueSheets() {
       <button class="soft small-btn" data-print-all="${esc(k)}">Print all of this size</button></h3><div class="sheet-row">${sheetCardsHTML(k, { emptyCard: false })}</div></div>`).join("")
     : '<p class="muted">No photos are waiting on a sheet. Press <b>Print</b> on a photo in Live photos to add it.</p>', key);
 }
+// where the photos of a part-full sheet sit (a setting of the size, or of the mixed sheet)
+async function setSheetAlign(pid, align) {
+  try {
+    if (pid === MIX) await api("/api/settings", { json: { mixed_sheet: { align } } });
+    else {
+      const prod = products()[pid]; if (!prod) return;
+      await api(`/api/products/${encodeURIComponent(pid)}`, { method: "PUT", json: { ...prod, sheet: { ...prod.sheet, align } } });
+    }
+    await refreshState();
+    toast(`Photos now sit at the ${align} of part-full sheets`, "info");
+  } catch (err) { toast(err.message); }
+}
 async function sheetClick(e) {
   const tab = e.target.closest("[data-prod]");
   if (tab) { S.sheetProd = tab.dataset.prod; renderSheet(); return; }
@@ -419,6 +436,8 @@ async function sheetClick(e) {
     } catch (err) { toast(err.message); }
     return;
   }
+  const al = e.target.closest("[data-align-for] [data-align]");
+  if (al) { if (!al.classList.contains("on")) setSheetAlign(al.parentElement.dataset.alignFor, al.dataset.align); return; }
   const card = e.target.closest(".sheet-card"); if (!card) return;
   const product = card.dataset.pid, sheet = +card.dataset.sheet;
   try {
@@ -439,6 +458,20 @@ $("#timerToggle").onchange = (e) => saveSettings({ print: { batch_timer: e.targe
 $("#fullToggle").onchange = (e) => saveSettings({ print: { auto_print_full: e.target.checked } },
   e.target.checked ? "Full sheets now print by themselves" : "Full sheets now wait until you press Print");
 $("#timerSec").onchange = (e) => { const v = Math.max(3, Math.min(600, parseInt(e.target.value) || 15)); saveSettings({ print: { batch_wait_sec: v } }, `Timer: ${v} s`); };
+
+/* ---------- open the hot folder on this laptop ---------- */
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-open-folder]"); if (!b) return;
+  try {
+    const r = await api("/api/open_folder", { json: { which: b.dataset.openFolder } });
+    toast(r.ok ? `Opened ${r.path} on the laptop. Paste photos there and they appear in Live photos.` : `Open this folder on the laptop: ${r.path}`, "info");
+  } catch (err) { toast(err.message); }
+});
+$("#hotCopy").onclick = async () => {
+  const path = S.state?.hot_folders?.[0] || "";
+  try { await navigator.clipboard.writeText(path); toast("Folder path copied", "info"); }
+  catch { prompt("Copy the hot folder path:", path); }
+};
 
 /* ---------- viewer & modals ---------- */
 function view(src) { const m = $("#viewer"); $("img", m).src = src; m.classList.add("open"); }
@@ -566,23 +599,43 @@ function renderQueuePage() {
 $("#printerCards").onclick = (e) => { const b = e.target.closest("[data-pi]"); if (b) togglePrinter(S.queue.printers[+b.dataset.pi]); };
 function renderJobs() {
   const jobs = [...S.jobs.values()].sort((a, b) => b.id - a.id).slice(0, 30);
-  if (!jobs.length) return;
+  $("#jobsClear").hidden = !jobs.some((j) => j.status === "done" || j.status === "cancelled");
+  if (!jobs.length) { $("#jobs").innerHTML = '<p class="muted">No sheets printed yet.</p>'; return; }
   const label = { pending: "Waiting", printing: "Printing…", done: "Printed", error: "Failed", cancelled: "Cancelled" };
   const cls = { done: "ok", error: "bad", pending: "warn", printing: "warn", cancelled: "" };
   $("#jobs").innerHTML = jobs.map((j) => `
     <div class="job" data-id="${j.id}">
       ${j.sheet_path ? `<img src="/media/sheet/${j.id}" data-act="view" alt="">` : '<span style="width:54px"></span>'}
-      <span class="grow"><b>Sheet ${j.id}</b> <span class="muted">· ${j.photo_ids.length} piece(s) · ${esc(products()[j.product]?.label || j.product || "")}</span><br>
+      <span class="grow"><b>Sheet ${j.id}</b> <span class="muted">· ${j.photo_ids.length} piece(s) · ${esc(j.product === MIX ? "Mixed sheet" : products()[j.product]?.label || j.product || "")}</span><br>
         <span class="small ${j.status === "error" ? "problem" : "muted"}">${j.status === "error" ? esc(j.error || "") : clock(j.finished || j.created)}${j.printer ? " · " + esc(j.printer) : ""}</span></span>
       <span class="status-pill ${cls[j.status] || ""}">${label[j.status] || j.status}</span>
       ${j.sheet_path ? `<a class="btn soft pdf-btn" href="/api/jobs/${j.id}/sheet.pdf" download title="Download this sheet as a PDF (real paper size, full quality)">⬇ PDF</a>` : ""}
       ${j.status === "error" ? '<button data-act="retry" class="primary">Retry</button>' : ""}${j.status === "error" || j.status === "pending" ? '<button data-act="cancel" class="soft">Cancel</button>' : ""}
+      ${["done", "cancelled", "error"].includes(j.status) ? '<button data-act="delete" class="ghost del-btn" title="Delete this sheet from the list (its picture and PDF are removed; sales stay)">🗑</button>' : ""}
     </div>`).join("");
 }
+$("#jobsClear").onclick = async () => {
+  if (!confirm("Delete every printed and cancelled sheet from this list?\n\nTheir pictures and PDFs are removed from the laptop. Photos stay, and the Sales totals do not change.")) return;
+  try {
+    const r = await api("/api/jobs/delete_all", { json: {} });
+    for (const [id, j] of S.jobs) if (j.status === "done" || j.status === "cancelled") S.jobs.delete(id);
+    renderJobs(); toast(`${r.count} sheet(s) deleted`, "info");
+  } catch (err) { toast(err.message); }
+};
 $("#jobs").addEventListener("click", async (e) => {
   const t = e.target.closest("[data-act]"); if (!t) return;
   const id = t.closest(".job").dataset.id;
   if (t.dataset.act === "view") return view(`/media/sheet/${id}?${Date.now()}`);
+  if (t.dataset.act === "delete") {
+    if (!confirm(`Delete sheet ${id} from the list?\n\nIts picture and PDF are removed. The photos stay, and Sales still count it.`)) return;
+    const row = t.closest(".job");
+    try {
+      await api(`/api/jobs/${id}/delete`, { json: {} });
+      S.jobs.delete(+id);
+      if (row) { M.out(row); setTimeout(renderJobs, 280); } else renderJobs();
+    } catch (err) { toast(err.message); }
+    return;
+  }
   try { await api(`/api/jobs/${id}/${t.dataset.act}`, { json: {} }); } catch (err) { toast(err.message); }
 });
 
@@ -765,23 +818,29 @@ function cropAspectFor(imgW, imgH) {
   if (dz) { const [, , bw, bh] = dz.photo.box; return (Math.min(bw, 1) * pw) / (Math.min(bh, 1) * ph); }  // the design's photo window
   const b = +prod.border_in || 0;
   const [, , aw, ah] = prod.photo_area || [0, 0, 1, 1];
-  return ((pw - 2 * b) * aw) / ((ph - 2 * b) * ah);
+  let w = pw * aw, h = ph * ah;
+  if (w > 2 * b && h > 2 * b) { w -= 2 * b; h -= 2 * b; }
+  const [t, r, bt, l] = prod.frame_in || [0, 0, 0, 0];  // white space per side (polaroid style)
+  if (w > l + r && h > t + bt) { w -= l + r; h -= t + bt; }
+  return w / h;
 }
 function openCrop(p) {
   C.p = p;
   const img = $("#cropImg");
   img.onload = () => {
     C.aspect = cropAspectFor(img.naturalWidth, img.naturalHeight);
-    const [mw] = maxBox();
-    if (p.crop) { const [x, y, w, h] = p.crop; C.z = Math.min(1, (w * img.clientWidth) / mw || 1); C.cx = x + w / 2; C.cy = y + h / 2; }
+    // the box is a share of the biggest frame that fits, so it does not depend on the screen size
+    const fw = Math.min(1, (C.aspect * img.naturalHeight) / img.naturalWidth);
+    if (p.crop) { const [x, y, w, h] = p.crop; C.z = Math.max(1 / 6, Math.min(1, w / fw || 1)); C.cx = x + w / 2; C.cy = y + h / 2; }
     else { C.z = 1; C.cx = 0.5; C.cy = 0.5; }
-    $("#cropZoom").value = C.z; drawBox();
+    const show = () => (img.clientWidth ? drawBox() : requestAnimationFrame(show));
+    show(); cropResult(0);
   };
   img.src = `/media/preview/${p.id}`;
 }
-function maxBox() { const img = $("#cropImg"); const W = img.clientWidth, H = img.clientHeight; return W / H > C.aspect ? [H * C.aspect, H] : [W, W / C.aspect]; }
+function maxBox() { const img = $("#cropImg"); const W = img.clientWidth || 1, H = img.clientHeight || 1; return W / H > C.aspect ? [H * C.aspect, H] : [W, W / C.aspect]; }
 function boxRect() {
-  const img = $("#cropImg"); const W = img.clientWidth, H = img.clientHeight;
+  const img = $("#cropImg"); const W = img.clientWidth || 1, H = img.clientHeight || 1;
   const [mw, mh] = maxBox(); const bw = mw * C.z, bh = mh * C.z;
   let x = C.cx * W - bw / 2, y = C.cy * H - bh / 2;
   x = Math.max(0, Math.min(x, W - bw)); y = Math.max(0, Math.min(y, H - bh));
@@ -791,17 +850,72 @@ function boxRect() {
 const currentCrop = () => { const r = boxRect(); return [r.x / r.W, r.y / r.H, r.bw / r.W, r.bh / r.H]; };
 function drawBox(changed = false) {
   const r = boxRect(); Object.assign($("#cropBox").style, { left: r.x + "px", top: r.y + "px", width: r.bw + "px", height: r.bh + "px" });
-  if (changed) { ED.cropDirty = true; ED.crop = currentCrop(); }
+  if (document.activeElement !== $("#cropZoom")) $("#cropZoom").value = 1 / C.z;
+  $("#cropPct").textContent = `${Math.round(100 / C.z)}%`;
+  if (changed) { ED.cropDirty = true; ED.crop = currentCrop(); cropResult(); }
 }
-$("#cropZoom").oninput = (e) => { C.z = +e.target.value; drawBox(true); };
+// small finished piece with this crop, the photo's colour and its design
+function cropResult(delay = 260) {
+  clearTimeout(C.rt);
+  if (!C.p) return;
+  C.rt = setTimeout(() => {
+    const crop = ED.cropDirty ? ED.crop : C.p.crop;
+    let u = lookURL(C.p, ED.look, 420);
+    if (crop) u += `&crop=${encodeURIComponent(JSON.stringify(crop))}`;
+    else if (ED.cropDirty) u += "&crop=auto";
+    const seq = (C.rseq = (C.rseq || 0) + 1);
+    $("#cropSpin").hidden = false;
+    const pre = new Image();
+    pre.onload = () => { if (seq === C.rseq) { $("#cropResult").src = pre.src; $("#cropSpin").hidden = true; } };
+    pre.onerror = () => { if (seq === C.rseq) $("#cropSpin").hidden = true; };
+    pre.src = u;
+  }, delay);
+}
+function cropZoomTo(z) { C.z = Math.max(1 / 6, Math.min(1, z)); drawBox(true); }
+function cropNudge(dx, dy) {
+  const r = boxRect();
+  C.cx += (dx * r.bw * 0.08) / r.W; C.cy += (dy * r.bh * 0.08) / r.H; drawBox(true);
+}
+$("#cropZoom").oninput = (e) => cropZoomTo(1 / +e.target.value);
+$("#edCrop").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-crop]"); if (!b) return;
+  const a = b.dataset.crop;
+  if (a === "in") cropZoomTo(C.z / 1.15);
+  else if (a === "out") cropZoomTo(C.z * 1.15);
+  else if (a === "center") { C.cx = 0.5; C.cy = 0.5; drawBox(true); }
+  else cropNudge(a === "left" ? -1 : a === "right" ? 1 : 0, a === "up" ? -1 : a === "down" ? 1 : 0);
+});
+document.addEventListener("keydown", (e) => {
+  if ($("#edCrop").hidden) return;
+  if (!$("#edCrop").closest(".modal")?.classList.contains("open") || e.target.closest("input, select, textarea")) return;
+  const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (k) { e.preventDefault(); e.stopPropagation(); cropNudge(...k); }
+  else if (e.key === "+" || e.key === "=") cropZoomTo(C.z / 1.15);
+  else if (e.key === "-") cropZoomTo(C.z * 1.15);
+}, true);
 (() => {
-  let drag = null; const box = $("#cropBox");
-  box.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, cx: C.cx, cy: C.cy }; box.setPointerCapture(e.pointerId); });
-  box.addEventListener("pointermove", (e) => { if (!drag) return; const img = $("#cropImg"); C.cx = drag.cx + (e.clientX - drag.x) / img.clientWidth; C.cy = drag.cy + (e.clientY - drag.y) / img.clientHeight; drawBox(true); });
-  box.addEventListener("pointerup", () => (drag = null));
-  $("#cropWrap").addEventListener("wheel", (e) => { e.preventDefault(); C.z = Math.max(0.15, Math.min(1, C.z * (e.deltaY > 0 ? 1.05 : 0.95))); $("#cropZoom").value = C.z; drawBox(true); }, { passive: false });
+  let drag = null; const wrap = $("#cropWrap");
+  const pts = new Map();
+  wrap.addEventListener("pointerdown", (e) => {
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    wrap.setPointerCapture(e.pointerId);
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; drag = { pinch: Math.hypot(a.x - b.x, a.y - b.y), z: C.z }; return; }
+    drag = { x: e.clientX, y: e.clientY, cx: C.cx, cy: C.cy };
+    wrap.classList.add("dragging");
+  });
+  wrap.addEventListener("pointermove", (e) => {
+    if (!drag || !pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const img = $("#cropImg");
+    if (drag.pinch && pts.size === 2) { const [a, b] = [...pts.values()]; cropZoomTo(drag.z * drag.pinch / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y))); return; }
+    if (drag.pinch) return;
+    C.cx = drag.cx + (e.clientX - drag.x) / img.clientWidth; C.cy = drag.cy + (e.clientY - drag.y) / img.clientHeight; drawBox(true);
+  });
+  const end = (e) => { pts.delete(e.pointerId); if (!pts.size) { drag = null; wrap.classList.remove("dragging"); } };
+  wrap.addEventListener("pointerup", end); wrap.addEventListener("pointercancel", end);
+  wrap.addEventListener("wheel", (e) => { e.preventDefault(); cropZoomTo(C.z * (e.deltaY > 0 ? 1.06 : 0.94)); }, { passive: false });
 })();
-$("#cropAuto").onclick = () => { C.z = 1; C.cx = 0.5; C.cy = 0.5; $("#cropZoom").value = 1; drawBox(); ED.cropDirty = true; ED.crop = null; toast("Auto crop (faces kept in the picture) will be used when you save", "info"); };
+$("#cropAuto").onclick = () => { C.z = 1; C.cx = 0.5; C.cy = 0.5; drawBox(); ED.cropDirty = true; ED.crop = null; cropResult(0); toast("Auto crop (faces kept in the picture) will be used when you save", "info"); };
 
 /* ======================= Products & sheets ======================= */
 const UNITS = { in: 1, mm: 25.4, cm: 2.54 };
@@ -810,16 +924,40 @@ const E = { pid: null, p: null, isNew: false, dirty: false, unit: localStorage.g
 const toU = (inch) => { const v = inch * UNITS[E.unit]; return E.unit === "mm" ? +v.toFixed(1) : +v.toFixed(2); };
 const fromU = (v) => (parseFloat(v) || 0) / UNITS[E.unit];
 
-function sheetSVG(lay, { mini = false } = {}) {
+// where the photo sits on a piece turned 90° (as the sheet prints it)
+const turnWin = ([x, y, w, h]) => [y, 1 - x - w, h, w];
+function sheetSVG(lay, { mini = false, win = null, part = null } = {}) {
   if (!lay) return "";
   const [W, H] = lay.sheet_in; const [pw, ph] = lay.piece_in;
   const pad = mini ? 0.2 : Math.max(W, H) * 0.04;
-  const cells = lay.cells.map(([x, y], i) =>
-    `<rect x="${x}" y="${y}" width="${pw}" height="${ph}" rx="${Math.min(pw, ph) * 0.06}" fill="url(#pg)" opacity="${0.78 + 0.22 * ((i * 7) % 5) / 4}"/>`).join("");
+  const wv = win ? (lay.rotated ? turnWin(win) : win) : null;
+  const framed = wv && (wv[0] > 0.004 || wv[1] > 0.004 || wv[2] < 0.992 || wv[3] < 0.992);
+  const piece = (x, y, i, faint = false) => {
+    const op = faint ? 0.14 : 0.78 + 0.22 * ((i * 7) % 5) / 4, r = Math.min(pw, ph) * (framed ? 0.02 : 0.06);
+    if (!framed) return `<rect x="${x}" y="${y}" width="${pw}" height="${ph}" rx="${r}" fill="url(#pg)" opacity="${op}"/>`;
+    return `<rect x="${x}" y="${y}" width="${pw}" height="${ph}" rx="${r}" fill="#fff" stroke="#c9cbd6" stroke-width="${W / 500}" opacity="${faint ? 0.5 : 1}"/>
+      <rect x="${x + wv[0] * pw}" y="${y + wv[1] * ph}" width="${wv[2] * pw}" height="${wv[3] * ph}" fill="url(#pg)" opacity="${op}"/>`;
+  };
+  const cells = part
+    ? lay.cells.map(([x, y]) => `<rect x="${x}" y="${y}" width="${pw}" height="${ph}" fill="none" stroke="#c9cbd6" stroke-width="${W / 500}" stroke-dasharray="${W / 120} ${W / 160}"/>`).join("")
+      + part.cells.map(([x, y], i) => piece(x, y, i)).join("")
+    : lay.cells.map(([x, y], i) => piece(x, y, i)).join("");
   const marg = !mini && lay.margin_in ? `<rect x="${lay.margin_in}" y="${lay.margin_in}" width="${W - 2 * lay.margin_in}" height="${H - 2 * lay.margin_in}" fill="none" stroke="#b9bdd3" stroke-width="${W / 400}" stroke-dasharray="${W / 80} ${W / 120}"/>` : "";
   return `<svg ${mini ? 'class="mini"' : ""} viewBox="${-pad} ${-pad} ${W + 2 * pad} ${H + 2 * pad}" preserveAspectRatio="xMidYMid meet">
     <defs><linearGradient id="pg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7b5cff"/><stop offset=".6" stop-color="#b444e8"/><stop offset="1" stop-color="#ff5c8a"/></linearGradient></defs>
     <rect x="0" y="0" width="${W}" height="${H}" fill="#fff" stroke="#d6d9e6" stroke-width="${W / 300}"/>${marg}${cells}</svg>`;
+}
+// one piece: white space, photo and the words line (polaroid style)
+function pieceSVG(p, win) {
+  const [w, h] = p.size_in; const [x, y, ww, wh] = win || [0, 0, 1, 1];
+  const textOn = p.text?.enabled && (p.frame_in?.[2] || 0) > 0;
+  const by = (y + wh) * h, bh = h - by;
+  const pad = Math.max(w, h) * 0.06;
+  return `<svg id="pieceSvg" viewBox="${-pad} ${-pad} ${w + 2 * pad} ${h + 2 * pad}" preserveAspectRatio="xMidYMid meet">
+    <defs><linearGradient id="pg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7b5cff"/><stop offset=".6" stop-color="#b444e8"/><stop offset="1" stop-color="#ff5c8a"/></linearGradient></defs>
+    <rect x="0" y="0" width="${w}" height="${h}" fill="${esc(p.fit_background || "#fff")}" stroke="#c9cbd6" stroke-width="${Math.max(w, h) / 160}" rx="${Math.min(w, h) * 0.02}"/>
+    <rect x="${x * w}" y="${y * h}" width="${ww * w}" height="${wh * h}" fill="url(#pg2)"/>
+    ${textOn ? `<rect x="${w * 0.25}" y="${by + bh * 0.42}" width="${w * 0.5}" height="${Math.max(bh * 0.16, h * 0.012)}" rx="${h * 0.01}" fill="#9a9aa3"/>` : ""}</svg>`;
 }
 
 async function openProducts() {
@@ -881,7 +1019,11 @@ function renderEditor(keepDirty = false) {
   set("p_margin", toU(sh.margin_in)); set("p_gap", toU(sh.gap_in));
   const manual = Array.isArray(sh.layout);
   set("p_layout", manual ? "manual" : "auto"); set("p_cols", manual ? sh.layout[0] : ""); set("p_rows", manual ? sh.layout[1] : "");
-  set("p_rotate", sh.rotate !== false); set("p_cut", sh.cut_marks); set("p_sheetlabel", sh.label);
+  set("p_rotate", sh.rotate !== false); set("p_sheetlabel", sh.label); set("p_mix", p.mix);
+  set("p_cutstyle", sh.cut_marks ? (sh.cut_style || "edge") : "none");
+  $$("#p_align button").forEach((b) => b.classList.toggle("on", b.dataset.al === (sh.align || "top")));
+  const fr = p.frame_in || [0, 0, 0, 0];
+  set("p_ft", toU(fr[0])); set("p_fr", toU(fr[1])); set("p_fb", toU(fr[2])); set("p_fl", toU(fr[3]));
   set("p_crop", p.crop); set("p_border", toU(p.border_in || 0)); set("p_dpi", p.dpi); set("p_match", p.match_orientation);
   set("p_template", p.template || "");
   set("p_text_on", p.text?.enabled); set("p_text", p.text?.content); set("p_text_size", p.text?.size_pt); set("p_text_color", p.text?.color || "#ffffff");
@@ -905,7 +1047,10 @@ function readForm() {
     size_in: sp ? [sp.w, sp.h] : [fromU(v("p_sw")), fromU(v("p_sh"))].map((x) => +x.toFixed(4)),
     margin_in: +fromU(v("p_margin")).toFixed(4), gap_in: +fromU(v("p_gap")).toFixed(4),
     layout: v("p_layout") === "manual" ? [parseInt(v("p_cols")) || 1, parseInt(v("p_rows")) || 1] : "auto",
-    rotate: c("p_rotate"), cut_marks: c("p_cut"), label: c("p_sheetlabel") };
+    rotate: c("p_rotate"), cut_marks: v("p_cutstyle") !== "none", cut_style: v("p_cutstyle") === "none" ? (p.sheet.cut_style || "edge") : v("p_cutstyle"),
+    label: c("p_sheetlabel"), align: $("#p_align .on")?.dataset.al || "top" };
+  p.frame_in = ["p_ft", "p_fr", "p_fb", "p_fl"].map((id) => +Math.max(0, fromU(v(id))).toFixed(4));
+  p.mix = c("p_mix");
   p.crop = v("p_crop"); p.border_in = +fromU(v("p_border")).toFixed(4); p.dpi = parseInt(v("p_dpi")) || 300; p.match_orientation = c("p_match");
   p.template = v("p_template");
   p.text = { ...(p.text || {}), enabled: c("p_text_on"), content: v("p_text"), size_pt: parseFloat(v("p_text_size")) || 10, color: v("p_text_color") };
@@ -935,10 +1080,18 @@ async function preview() {
   try {
     const r = await api("/api/products/preview", { json: readForm() });
     const lay = r.layout;
-    $("#sheetSvg").outerHTML = sheetSVG(lay || { sheet_in: E.p.sheet.size_in, piece_in: [0, 0], cells: [] }).replace("<svg", '<svg id="sheetSvg"');
+    E.last = r;
+    const part = E.pv === "part" && r.example ? r.example : null;
+    $("#sheetSvg").outerHTML = sheetSVG(lay || { sheet_in: E.p.sheet.size_in, piece_in: [0, 0], cells: [] }, { win: r.window, part }).replace("<svg", '<svg id="sheetSvg"');
+    $("#pieceSvg").outerHTML = pieceSVG(E.p, r.window);
+    const [wx, wy, ww, wh] = r.window || [0, 0, 1, 1];
+    $("#pieceTxt").textContent = `Photo ${toU(ww * E.p.size_in[0])} × ${toU(wh * E.p.size_in[1])} ${E.unit}`;
+    $("#pvMode").hidden = !r.example;
+    const fsum = (E.p.frame_in || []).reduce((a, b) => a + b, 0);
+    $("#frameNote").textContent = fsum ? `The photo is ${toU(ww * E.p.size_in[0])} × ${toU(wh * E.p.size_in[1])} ${E.unit}. Words printed on each piece go in the white space below the photo.` : "";
     $("#pvCount").textContent = lay ? lay.count : "0";
     const sheetName = E.p.sheet.preset === "Custom" ? `${toU(E.p.sheet.size_in[0])} × ${toU(E.p.sheet.size_in[1])} ${E.unit} sheet` : E.p.sheet.preset;
-    $("#pvText").textContent = `pieces per ${sheetName}`;
+    $("#pvText").textContent = part ? `pieces per ${sheetName} · example with ${part.n}, placed at the ${E.p.sheet.align || "top"}` : `pieces per ${sheetName}`;
     $("#pvDetail").innerHTML = lay && lay.count
       ? `${lay.cols} across × ${lay.rows} down · sheet ${lay.sheet_in[0] > lay.sheet_in[1] ? "landscape" : "portrait"}${lay.rotated ? " · pieces turned" : ""}<br>piece ${toU(lay.piece_in[0])} × ${toU(lay.piece_in[1])} ${E.unit}`
       : "";
@@ -968,11 +1121,70 @@ async function saveProduct(makeActive) {
 $("#p_save").onclick = () => saveProduct(false);
 $("#p_save_active").onclick = () => saveProduct(true);
 $("#p_dup").onclick = () => { readForm(); E.p = clone(E.p); E.p.label = (E.p.label || "") + " copy"; E.isNew = true; renderEditor(); markDirty(); renderProductList(); };
-$("#newProductBtn").onclick = () => {
-  if (E.dirty && !confirm("Discard unsaved changes to this product?")) return;
+function newBlankSize() {
   const base = clone(products()[S.settings.config.active_product]);
-  E.p = { ...base, label: "New magnet", price: 0, template: "", template_landscape: "", photo_area: [0, 0, 1, 1], text: { ...(base.text || {}), enabled: false } };
+  E.p = { ...base, label: "New magnet", price: 0, template: "", template_landscape: "", photo_area: [0, 0, 1, 1], frame_in: [0, 0, 0, 0], mix: false, design: "", text: { ...(base.text || {}), enabled: false } };
   E.isNew = true; renderEditor(); markDirty(); renderProductList(); $("#p_label").select();
+}
+const LIB = { data: null, group: "all" };
+$("#newProductBtn").onclick = async () => {
+  if (E.dirty && !confirm("Discard unsaved changes to this product?")) return;
+  try { LIB.data = LIB.data || await api("/api/sizes/library"); } catch (err) { return toast(err.message); }
+  $("#libSearch").value = ""; renderLib();
+  $("#sizeLib").classList.add("open");
+  setTimeout(() => $("#libSearch").focus(), 50);
+};
+function libCard(e) {
+  const [w, h] = e.size_in, fr = e.frame_in || [0, 0, 0, 0];
+  const s = 74 / Math.max(w, h), W = w * s, H = h * s;
+  const mm = (v) => Math.round(v * 25.4);
+  return `<button class="lib-card" data-lib="${esc(e.id)}"><span class="lib-art"><svg viewBox="-4 -4 ${W + 8} ${H + 8}" style="width:${W + 8}px;height:${H + 8}px">
+      <rect x="0" y="0" width="${W}" height="${H}" rx="2" fill="#fff" stroke="#c9cbd6"/>
+      <rect x="${fr[3] * s}" y="${fr[0] * s}" width="${W - (fr[1] + fr[3]) * s}" height="${H - (fr[0] + fr[2]) * s}" fill="url(#lg)" rx="${fr[0] ? 0 : 2}"/></svg></span>
+    <b>${esc(e.name)}</b><span class="muted small">${fmtIn(w)} × ${fmtIn(h)} in · ${mm(w)} × ${mm(h)} mm</span>${e.note ? `<span class="muted small">${esc(e.note)}</span>` : ""}</button>`;
+}
+function renderLib() {
+  const d = LIB.data; if (!d) return;
+  $("#libGroups").innerHTML = [["all", "All"], ...d.groups.map((g) => [g.id, g.name])].map(([k, n]) => `<button data-g="${k}" class="${k === LIB.group ? "on" : ""}">${esc(n)}</button>`).join("");
+  const q = $("#libSearch").value.trim().toLowerCase();
+  const list = d.sizes.filter((e) => (LIB.group === "all" || e.group === LIB.group) && (!q || `${e.name} ${e.note || ""} ${e.group}`.toLowerCase().includes(q)));
+  const groups = d.groups.filter((g) => list.some((e) => e.group === g.id));
+  $("#libGrid").innerHTML = `<svg width="0" height="0" style="position:absolute"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7b5cff"/><stop offset=".6" stop-color="#b444e8"/><stop offset="1" stop-color="#ff5c8a"/></linearGradient></defs></svg>`
+    + (groups.map((g) => `<h3>${esc(g.name)}</h3><div class="lib-row">${list.filter((e) => e.group === g.id).map(libCard).join("")}</div>`).join("") || '<p class="muted">No ready-made size matches. Try “Blank custom size”.</p>');
+}
+$("#libGroups").onclick = (e) => { const b = e.target.closest("[data-g]"); if (!b) return; LIB.group = b.dataset.g; renderLib(); };
+$("#libSearch").oninput = () => renderLib();
+$("#libGrid").onclick = async (e) => {
+  const b = e.target.closest("[data-lib]"); if (!b) return;
+  try {
+    const r = await api(`/api/sizes/library/${encodeURIComponent(b.dataset.lib)}`);
+    const base = clone(products()[S.settings.config.active_product] || {});
+    E.p = { ...base, ...r.product, price: 0, template: "", template_landscape: "", photo_area: [0, 0, 1, 1], design: "", mix: false };
+    E.isNew = true; $("#sizeLib").classList.remove("open");
+    renderEditor(); markDirty(); renderProductList(); $("#p_label").select();
+    toast(`${r.product.label}: check the price and paper, then press Save`, "info");
+  } catch (err) { toast(err.message); }
+};
+$("#libBlank").onclick = () => { $("#sizeLib").classList.remove("open"); newBlankSize(); };
+// placement and white space quick buttons
+$("#p_align").onclick = (e) => {
+  const b = e.target.closest("[data-al]"); if (!b) return;
+  $$("#p_align button").forEach((x) => x.classList.toggle("on", x === b));
+  if (E.pv !== "part") { E.pv = "part"; $$("#pvMode button").forEach((x) => x.classList.toggle("on", x.dataset.pv === "part")); }
+  readForm(); markDirty(); preview();
+};
+$("#pvMode").onclick = (e) => { const b = e.target.closest("[data-pv]"); if (!b) return; E.pv = b.dataset.pv; $$("#pvMode button").forEach((x) => x.classList.toggle("on", x === b)); preview(); };
+$("#frameQuick").onclick = (e) => {
+  const b = e.target.closest("[data-fq]"); if (!b) return;
+  readForm();
+  const [w, h] = E.p.size_in, m = Math.min(w, h);
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const fr = { none: [0, 0, 0, 0], even: [r2(m * 0.06), r2(m * 0.06), r2(m * 0.06), r2(m * 0.06)],
+    polaroid: [r2(m * 0.057), r2(m * 0.057), r2(h - (w - 2 * r2(m * 0.057)) - r2(m * 0.057)), r2(m * 0.057)], bottom: [0, 0, r2(h * 0.18), 0] }[b.dataset.fq];
+  if (b.dataset.fq === "polaroid" && fr[2] < h * 0.12) fr[2] = r2(h * 0.2);  // landscape pieces: keep a clear strip below
+  ["p_ft", "p_fr", "p_fb", "p_fl"].forEach((id, i) => ($("#" + id).value = toU(fr[i])));
+  if (b.dataset.fq === "polaroid" || b.dataset.fq === "bottom") { if (!$("#p_text").value || $("#p_text").value === "{event} | {date}") $("#p_text").value = "{name}"; $("#p_text_color").value = "#333333"; }
+  $("#p_ft").dispatchEvent(new Event("input", { bubbles: true }));
 };
 $("#p_delete").onclick = async () => {
   if (!confirm(`Delete the product "${E.p.label || E.pid}"? Photos already printed are not affected.`)) return;
@@ -1121,6 +1333,7 @@ function renderDevicesPage() {
   const users = S.settings?.config?.sources?.ftp?.users || {};
   $("#ftpUsers").innerHTML = Object.entries(users).map(([u, pw]) => ftpRow(u, pw)).join("") || ftpRow("", "");
   $("#hotFolders").innerHTML = st.hot_folders.map((f) => `<div class="kv"><span>Folder</span><code>${esc(f)}</code></div>`).join("") || '<p class="muted">No hot folder set.</p>';
+  $$(".hot-path").forEach((el) => (el.textContent = st.hot_folders[0] || "hotfolder"));
   renderDevices(st.devices);
   const net = S.settings?.config?.network || {};
   if (!document.activeElement?.closest("#wifiPanel")) { $("#w_ssid").value = net.wifi_ssid || ""; $("#w_pass").value = net.wifi_password || ""; }
@@ -1386,220 +1599,7 @@ $("#dzNew").onclick = async () => {
   openDesignEditor(null, base);
 };
 
-/* ---- design editor ---- */
-const DE = { d: null, builtin: false, id: null, tab: "basics", timer: 0, seq: 0, url: "" };
-const DECOR_LABEL = { doodles: "Doodles around the photo", confetti: "Confetti dots & hearts", heart: "Heart", sparkle: "Sparkle", wave: "Wave band",
-  cloud: "Cloud", rainbow: "Rainbow", swirl: "Swirl line with heart", line: "Underline swash", rect: "Box / border line", image: "Picture / sticker" };
-const DECOR_NEW = {
-  doodles: { set: "love", color: "#222222", size: 0.09, density: 0.9, width: 0.0065 },
-  confetti: { colors: ["#f2c14e", "#e0573f"], size: 0.025, density: 0.7, hearts: true, area: "margin" },
-  heart: { x: 0.85, y: 0.88, size: 0.1, color: "#e3171e", outline: false, rotate: 0 },
-  sparkle: { x: 0.12, y: 0.1, size: 0.06, color: "#f9c31b" },
-  wave: { top: 0.76, amp: 0.035, color: "#d9a07e", opacity: 0.88, line: true, color2: "#ffffff" },
-  cloud: { x: 0.5, y: 0.86, w: 0.5, h: 0.16, color: "#ffffff", opacity: 0.96 },
-  rainbow: { x: 0.82, y: 0.9, size: 0.1 },
-  swirl: { x: 0.14, y: 0.9, size: 0.09, color: "#f2c14e", width: 0.007, end: 0.95 },
-  line: { x: 0.35, y: 0.93, w: 0.3, color: "#222222", width: 0.006 },
-  rect: { box: [0.04, 0.03, 0.92, 0.94], color: "#c9a45c", outline: true, width: 0.006, radius: 0, opacity: 1 },
-  image: { asset: "b:mark.png", x: 0.85, y: 0.88, w: 0.18, rotate: 0, opacity: 1 },
-};
-const XY = [["x", "Across", 0, 1], ["y", "Down", 0, 1]];
-const DECOR_FIELDS = {
-  doodles: [["set", "select", "Pictures", [["love", "Love (hearts, letters, keys)"], ["stars", "Stars"], ["flowers", "Flowers"]]], ["color", "color", "Colour"], ["size", "range", "Size", 0.04, 0.2, 0.005], ["density", "range", "How many", 0.3, 2, 0.05], ["width", "range", "Line width", 0.002, 0.02, 0.0005]],
-  confetti: [["colors", "colors", "Colours"], ["size", "range", "Size", 0.01, 0.06, 0.001], ["density", "range", "How many", 0.2, 2, 0.05], ["hearts", "check", "Some hearts"], ["area", "select", "Where", [["margin", "Around the photo only"], ["all", "Everywhere"]]]],
-  heart: [...XY, ["size", "range", "Size", 0.03, 0.5, 0.005], ["color", "color", "Colour"], ["outline", "check", "Outline only"], ["rotate", "range", "Turn", -45, 45, 1, 1, "°"]],
-  sparkle: [...XY, ["size", "range", "Size", 0.02, 0.2, 0.005], ["color", "color", "Colour"]],
-  wave: [["top", "range", "Height", 0.4, 0.95, 0.01], ["amp", "range", "Wave", 0, 0.1, 0.002], ["color", "color", "Colour"], ["opacity", "range", "Strength", 0.2, 1, 0.02], ["line", "check", "Thin line on top"], ["color2", "color", "Line colour"]],
-  cloud: [...XY, ["w", "range", "Width", 0.2, 1, 0.01], ["h", "range", "Height", 0.08, 0.4, 0.01], ["color", "color", "Colour"], ["opacity", "range", "Strength", 0.3, 1, 0.02]],
-  rainbow: [...XY, ["size", "range", "Size", 0.04, 0.3, 0.005]],
-  swirl: [["x", "range", "Heart across", 0, 0.9, 0.01], ["y", "range", "Down", 0.5, 1, 0.01], ["size", "range", "Size", 0.04, 0.2, 0.005], ["color", "color", "Colour"], ["width", "range", "Line width", 0.002, 0.02, 0.0005], ["end", "range", "Ends at", 0.4, 1, 0.01]],
-  line: [...XY, ["w", "range", "Length", 0.05, 1, 0.01], ["color", "color", "Colour"], ["width", "range", "Line width", 0.002, 0.02, 0.0005]],
-  rect: [["box", "box", "Position"], ["color", "color", "Colour"], ["outline", "check", "Outline only"], ["width", "range", "Line width", 0.002, 0.03, 0.0005], ["radius", "range", "Round corners", 0, 0.2, 0.005], ["opacity", "range", "Strength", 0.1, 1, 0.02]],
-  image: [["asset", "asset", "Picture"], ...XY, ["w", "range", "Width", 0.05, 1, 0.01], ["rotate", "range", "Turn", -45, 45, 1, 1, "°"], ["opacity", "range", "Strength", 0.1, 1, 0.02]],
-};
-function dget(path) { return path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), DE.d); }
-function dset(path, v) {
-  const ks = path.split("."); let o = DE.d;
-  for (const k of ks.slice(0, -1)) o = o[k];
-  o[ks[ks.length - 1]] = v;
-}
-const pctTxt = (v, scale, unit) => scale === 1 ? `${Math.round(v * 1000) / 1000}${unit || ""}` : `${Math.round(v * scale)}${unit ?? "%"}`;
-function fRange(label, path, min, max, step, scale = 100, unit) {
-  const v = +(dget(path) ?? min);
-  return `<label class="slider"><span>${esc(label)}</span><input type="range" data-k="${path}" data-num min="${min}" max="${max}" step="${step}" value="${v}" data-scale="${scale}" data-unit="${unit ?? ""}"><b>${pctTxt(v, scale, unit)}</b></label>`;
-}
-const fColor = (label, path) => `<label class="de-color"><span>${esc(label)}</span><input type="color" data-k="${path}" value="${esc(dget(path) || "#000000")}"></label>`;
-const fCheck = (label, path) => `<label class="de-check"><input type="checkbox" data-k="${path}" ${dget(path) ? "checked" : ""}> ${esc(label)}</label>`;
-const fText = (label, path, ph = "", hint = "") => `<label class="field"><span>${esc(label)}${hint ? ` <i>${hint}</i>` : ""}</span><input data-k="${path}" value="${esc(dget(path) ?? "")}" placeholder="${esc(ph)}"></label>`;
-const fSelect = (label, path, opts) => `<label class="field"><span>${esc(label)}</span><select data-k="${path}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(dget(path) ?? "") === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
-function fFont(label, path, allowNone = false) {
-  const cur = dget(path) || "";
-  return `<label class="field"><span>${esc(label)}</span><select data-k="${path}" class="font-sel" style="font-family:'${fontFam(cur)}'">${allowNone ? `<option value="" ${!cur ? "selected" : ""}>Same as the main font</option>` : ""}${DZ.cat.fonts.map((f) => `<option value="${esc(f.id)}" style="font-family:'${fontFam(f.id)}'" ${f.id === cur ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>`;
-}
-function fAsset(label, path, none = "") {
-  const cur = dget(path) || "";
-  return `<div class="field"><span>${esc(label)}</span><div class="de-asset">${cur ? `<img src="/api/designs/asset?ref=${encodeURIComponent(cur)}" alt="">` : ""}
-    <select data-k="${path}">${none ? `<option value="">${esc(none)}</option>` : ""}${DZ.cat.assets.map((a) => `<option value="${esc(a.ref)}" ${a.ref === cur ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>
-    <span class="file-btn soft">Upload<input type="file" accept="image/png,image/jpeg,image/webp" data-asset-for="${path}"></span></div></div>`;
-}
-function fBox(path, labels = ["From left", "From top", "Width", "Height"]) {
-  return [0, 1, 2, 3].map((i) => fRange(labels[i], `${path}.${i}`, i < 2 ? -0.2 : 0.02, i < 2 ? 1 : 1.2, 0.005)).join("");
-}
-function deBasics() {
-  const bg = DE.d.bg;
-  const kind = bg.texture ? bg.texture : bg.color2 ? "gradient" : "plain";
-  return fText("Name", "name") +
-    `<label class="field"><span>Background</span><select id="deBgKind"><option value="plain" ${kind === "plain" ? "selected" : ""}>One colour</option><option value="gradient" ${kind === "gradient" ? "selected" : ""}>Two colours (top → bottom)</option><option value="wood" ${kind === "wood" ? "selected" : ""}>Light wood</option><option value="paper" ${kind === "paper" ? "selected" : ""}>Paper</option></select></label>` +
-    `<div class="de-row">${fColor(kind === "wood" || kind === "paper" ? "Tint" : "Colour", "bg.color")}${kind === "gradient" ? fColor("Bottom colour", "bg.color2") : ""}</div>` +
-    fAsset("Background picture (optional)", "bg.image", "None") +
-    fAsset("Frame picture on top (PNG with a see-through window, optional)", "overlay", "None") +
-    fCheck("Customers can choose it on their phone", "customer") +
-    `<label class="field"><span>Tags <i>love, kids, name… (for the filter)</i></span><input id="deTags" value="${esc((DE.d.tags || []).join(", "))}"></label>`;
-}
-function dePhoto() {
-  return `<div class="row-btns"><span class="muted small">Quick:</span><button class="soft" data-box="0,0,1,1">Full photo</button><button class="soft" data-box="0.06,0.06,0.88,0.76">Polaroid</button><button class="soft" data-box="0.1,0.1,0.8,0.8">Even border</button><button class="soft" data-box="0.2,0.2,0.6,0.43">Small window</button></div>` +
-    fBox("photo.box") + fRange("Round corners", "photo.radius", 0, 0.3, 0.005) +
-    fSelect("Shape", "photo.shape", [["rect", "Rectangle"], ["circle", "Circle / oval"], ["heart", "Heart"]]) +
-    fRange("Border round the photo", "photo.border", 0, 0.08, 0.002) + `<div class="de-row">${fColor("Border colour", "photo.border_color")}${fCheck("Soft shadow", "photo.shadow")}</div>`;
-}
-function deTexts() {
-  return DE.d.texts.map((t, i) => `<details class="de-item" ${DE.open === "t" + i ? "open" : ""} data-open="t${i}"><summary><b>${esc(t.label || "Text " + (i + 1))}</b><span class="muted small">${esc(t.content || t.placeholder)}</span><span class="grow"></span><button class="ghost" data-rm-text="${i}" title="Remove">✕</button></summary>
-    ${fText("Words", `texts.${i}.content`, "", "{name} {event} {date} · *word* = accent style")}
-    <div class="de-row">${fText("Label (customers see it)", `texts.${i}.label`)}${fText("Example when empty", `texts.${i}.placeholder`)}</div>
-    ${fFont("Font", `texts.${i}.font`)}
-    <div class="de-row">${fColor("Colour", `texts.${i}.color`)}${fSelect("Align", `texts.${i}.align`, [["center", "Centre"], ["left", "Left"], ["right", "Right"]])}</div>
-    ${fRange("Size", `texts.${i}.size`, 0.02, 0.4, 0.005)}
-    ${fBox(`texts.${i}.box`, ["Area from left", "Area from top", "Area width", "Area height"])}
-    ${fRange("Letter spacing", `texts.${i}.tracking`, 0, 0.4, 0.01)}${fRange("Turn", `texts.${i}.rotate`, -30, 30, 1, 1, "°")}
-    <div class="de-row">${fCheck("CAPITALS", `texts.${i}.upper`)}${fCheck("Shadow", `texts.${i}.shadow`)}${fCheck("Can be changed per photo", `texts.${i}.editable`)}</div>
-    <div class="de-sub">Accent (words between *stars*)</div>
-    ${fFont("Accent font", `texts.${i}.accent_font`, true)}<div class="de-row">${fColor("Accent colour", `texts.${i}.accent_color`)}</div>${fRange("Accent size", `texts.${i}.accent_scale`, 0.5, 2, 0.05, 100)}
-  </details>`).join("") + `<button class="soft" id="deAddText">+ Add words</button>`;
-}
-function deDecor() {
-  return DE.d.decor.map((it, i) => `<details class="de-item" ${DE.open === "d" + i ? "open" : ""} data-open="d${i}"><summary><b>${esc(DECOR_LABEL[it.type] || it.type)}</b><span class="grow"></span><button class="ghost" data-rm-decor="${i}" title="Remove">✕</button></summary>
-    ${(DECOR_FIELDS[it.type] || []).map(([k, kind, label, a, b, c, scale, unit]) => {
-      const p = `decor.${i}.${k}`;
-      if (dget(p) === undefined && DECOR_NEW[it.type]?.[k] !== undefined) dset(p, clone(DECOR_NEW[it.type][k]));
-      if (kind === "range") return fRange(label, p, a, b, c, scale ?? (b <= 1 ? 100 : 1), unit);
-      if (kind === "color") return fColor(label, p);
-      if (kind === "check") return fCheck(label, p);
-      if (kind === "select") return fSelect(label, p, a);
-      if (kind === "asset") return fAsset(label, p);
-      if (kind === "box") return fBox(p);
-      if (kind === "colors") return `<div class="de-row">${(dget(p) || []).map((_, j) => fColor(j ? "" : label, `${p}.${j}`)).join("")}<button class="ghost" data-color-add="${p}" title="Add a colour">+</button>${(dget(p) || []).length > 1 ? `<button class="ghost" data-color-rm="${p}" title="Remove a colour">−</button>` : ""}</div>`;
-      return "";
-    }).join("")}</details>`).join("") +
-    `<div class="row-btns"><select id="deAddDecor"><option value="">+ Add a decoration…</option>${Object.entries(DECOR_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>`;
-}
-function deRender(which) {
-  const panes = { basics: deBasics, photo: dePhoto, texts: deTexts, decor: deDecor };
-  for (const k of which ? [which] : Object.keys(panes)) $("#de_" + k).innerHTML = panes[k]();
-}
-function deTab(t) {
-  DE.tab = t;
-  $$("#deTabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
-  $$(".de-pane").forEach((p) => (p.hidden = p.id !== "de_" + t));
-}
-async function openDesignEditor(id, fresh = null) {
-  await loadDesigns();
-  const base = fresh || designById(id);
-  if (!base) return toast("Design not found");
-  DE.d = clone(base); DE.builtin = !!base.builtin; DE.id = base.id || null; DE.open = null;
-  delete DE.d.builtin;
-  $("#deTitle").textContent = DE.builtin ? `${base.name} · bundled (saving makes your own copy)` : DE.id ? `Edit design: ${base.name}` : "New design";
-  $("#deDelete").hidden = DE.builtin || !DE.id;
-  $("#deCopy").hidden = !DE.id;
-  $("#deNote").textContent = "";
-  const prods = products();
-  $("#deSize").innerHTML = Object.entries(prods).map(([k, v]) => `<option value="${esc(k)}" ${k === (DZ.size || S.settings?.config?.active_product) ? "selected" : ""}>${esc(v.label)}</option>`).join("");
-  const recent = [...S.photos.values()].filter((p) => p.orig_path).sort((a, b) => b.id - a.id).slice(0, 20);
-  $("#dePhoto").innerHTML = `<option value="">Sample picture</option>` + recent.map((p) => `<option value="${p.id}">Photo #${p.id} ${esc(srcName(p.source).name)}</option>`).join("");
-  deRender(); deTab("basics");
-  $("#designEditor").classList.add("open");
-  dePreview(0);
-}
-function dePreview(delay = 220) {
-  clearTimeout(DE.timer);
-  DE.timer = setTimeout(async () => {
-    const seq = ++DE.seq;
-    $("#deSpin").hidden = false;
-    try {
-      const r = await fetch("/api/designs/preview.jpg", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ design: DE.d, product: $("#deSize").value, photo_id: +$("#dePhoto").value || null, max_px: 900 }) });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Preview failed");
-      const url = URL.createObjectURL(await r.blob());
-      if (seq !== DE.seq) return URL.revokeObjectURL(url);
-      if (DE.url) URL.revokeObjectURL(DE.url);
-      DE.url = url; $("#deImg").src = url;
-    } catch (err) { $("#deNote").textContent = err.message; }
-    finally { if (seq === DE.seq) $("#deSpin").hidden = true; }
-  }, delay);
-}
-$("#deTabs").onclick = (e) => { const b = e.target.closest("[data-t]"); if (b) deTab(b.dataset.t); };
-$("#deSize").onchange = $("#dePhoto").onchange = () => dePreview(0);
-$("#designEditor").addEventListener("input", (e) => {
-  const el = e.target, k = el.dataset.k;
-  if (el.id === "deTags") { DE.d.tags = el.value.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean).slice(0, 6); return; }
-  if (!k) return;
-  let v = el.type === "checkbox" ? el.checked : el.dataset.num !== undefined ? +el.value : el.value;
-  dset(k, v);
-  if (el.type === "range") $("b", el.parentElement).textContent = pctTxt(v, +el.dataset.scale, el.dataset.unit || undefined);
-  if (el.classList.contains("font-sel")) el.style.fontFamily = `'${fontFam(v)}'`;
-  if (/^texts\.\d+\.(content|label)$/.test(k)) { const sm = el.closest("details")?.querySelector("summary"); if (sm) { const t = dget(k.replace(/\.\w+$/, "")); $("b", sm).textContent = t.label || "Text"; $(".muted", sm).textContent = t.content || t.placeholder; } }
-  dePreview(el.type === "range" || el.type === "color" ? 140 : 300);
-});
-$("#designEditor").addEventListener("change", async (e) => {
-  const el = e.target;
-  if (el.id === "deBgKind") {
-    const v = el.value; DE.d.bg.texture = v === "wood" || v === "paper" ? v : "";
-    DE.d.bg.color2 = v === "gradient" ? (DE.d.bg.color2 || "#fff3c4") : "";
-    if (v === "wood" && DE.d.bg.color === "#ffffff") DE.d.bg.color = "#ead6b6";
-    deRender("basics"); dePreview(0);
-  } else if (el.id === "deAddDecor" && el.value) {
-    DE.d.decor.push({ type: el.value, ...clone(DECOR_NEW[el.value]) }); DE.open = "d" + (DE.d.decor.length - 1);
-    deRender("decor"); dePreview(0);
-  } else if (el.dataset.assetFor) {
-    const f = el.files[0]; if (!f) return;
-    try { const r = await upload("/api/designs/assets", f); DZ.cat.assets = r.assets; dset(el.dataset.assetFor, r.ref); deRender(DE.tab); dePreview(0); }
-    catch (err) { toast(err.message); }
-  } else if (el.tagName === "SELECT" && el.dataset.k && (el.dataset.k === "bg.image" || el.dataset.k === "overlay" || /\.asset$/.test(el.dataset.k))) {
-    deRender(DE.tab);
-  }
-});
-$("#designEditor").addEventListener("toggle", (e) => { if (e.target.matches("details[data-open]") && e.target.open) DE.open = e.target.dataset.open; }, true);
-$("#designEditor").addEventListener("click", (e) => {
-  const t = e.target;
-  const box = t.closest("[data-box]");
-  if (box) { DE.d.photo.box = box.dataset.box.split(",").map(Number); deRender("photo"); dePreview(0); return; }
-  if (t.closest("#deAddText")) {
-    DE.d.texts.push({ id: "t" + Date.now().toString(36).slice(-4), label: "Your text", content: "{name}", placeholder: "Your text", font: "Caveat-Bold.ttf", size: 0.1, color: "#222222",
-      box: [0.08, 0.82, 0.84, 0.14], align: "center", accent_font: "", accent_color: "", accent_scale: 1, upper: false, tracking: 0, shadow: false, editable: true, rotate: 0 });
-    DE.open = "t" + (DE.d.texts.length - 1); deRender("texts"); dePreview(0); return;
-  }
-  const rt = t.closest("[data-rm-text]"); if (rt) { e.preventDefault(); DE.d.texts.splice(+rt.dataset.rmText, 1); deRender("texts"); dePreview(0); return; }
-  const rd = t.closest("[data-rm-decor]"); if (rd) { e.preventDefault(); DE.d.decor.splice(+rd.dataset.rmDecor, 1); deRender("decor"); dePreview(0); return; }
-  const ca = t.closest("[data-color-add]"); if (ca) { dget(ca.dataset.colorAdd).push("#14a08d"); deRender("decor"); dePreview(0); return; }
-  const cr = t.closest("[data-color-rm]"); if (cr) { dget(cr.dataset.colorRm).pop(); deRender("decor"); dePreview(0); }
-});
-async function deSave(asCopy = false) {
-  const body = clone(DE.d);
-  if (asCopy) { body.id = ""; body.name = (body.name || "Design") + " copy"; }
-  try {
-    const d = await api("/api/designs", { json: body });
-    await loadDesigns(true);
-    toast(DE.builtin || asCopy ? `Saved as your own design: ${d.name}` : `Design saved: ${d.name}. Waiting photos with it are updated.`, "info");
-    $("#designEditor").classList.remove("open");
-    if (S.page === "designs") { renderDesignGrid(); renderDesignUses(); }
-  } catch (err) { $("#deNote").textContent = err.message; }
-}
-$("#deSave").onclick = () => deSave(false);
-$("#deCopy").onclick = () => deSave(true);
-$("#deDelete").onclick = async () => {
-  if (!DE.id || !confirm(`Delete the design "${DE.d.name}"?`)) return;
-  try { await api(`/api/designs/${encodeURIComponent(DE.id)}`, { method: "DELETE" }); await loadDesigns(true); $("#designEditor").classList.remove("open"); renderDesignGrid(); toast("Design deleted", "info"); }
-  catch (err) { $("#deNote").textContent = err.message; }
-};
+/* ---- design editor: see studio.js ---- */
 
 /* ---- logo between photos (Print settings) ---- */
 const GL = { image: "b:mark.png" };
@@ -1760,7 +1760,7 @@ async function refreshState(full = false) {
   checkBuild(st);
   S.state = st;
   renderHeader(); renderQueue(st.queue); renderLiveKpis(); renderDevices(st.devices);
-  for (const j of st.jobs) S.jobs.set(j.id, j);
+  S.jobs.clear(); for (const j of st.jobs) S.jobs.set(j.id, j);
   if (full) {
     S.loading = true;
     try { for (const p of [...st.photos].reverse()) upsertPhoto(p); } finally { S.loading = false; }
@@ -1797,7 +1797,9 @@ function connect() {
     const m = JSON.parse(ev.data);
     if (m.type === "photo" && m.photo) { upsertPhoto(m.photo, true); renderLiveKpis(); }
     else if (m.type === "photo_removed") { S.cards.get(m.id)?.remove(); S.cards.delete(m.id); S.photos.delete(m.id); updateCounts(); }
-    else if (m.type === "job") { S.jobs.set(m.job.id, m.job); if (S.page === "queue") renderJobs(); }
+    else if (m.type === "job") { if (!m.job.deleted) S.jobs.set(m.job.id, m.job); if (S.page === "queue") renderJobs(); }
+    else if (m.type === "job_deleted") { S.jobs.delete(m.id); if (S.page === "queue") renderJobs(); }
+    else if (m.type === "jobs_deleted") { refreshState(); }
     else if (m.type === "queue") renderQueue(m.queue);
     else if (m.type === "devices") renderDevices(m.devices);
     else if (m.type === "alert") toast(m.message, m.level);
@@ -1811,3 +1813,74 @@ function connect() {
 setInterval(() => { if (S.ws?.readyState === 1) api("/api/state").then((st) => { S.state = st; renderLiveKpis(); renderDevices(st.devices); if (S.page === "sales") renderSalesPage(); }).catch(() => {}); }, 15000);
 setUnit(E.unit);
 connect();
+
+/* ======================= Mixed sheet: different sizes on one sheet ======================= */
+const MX = { timer: 0, colors: ["#7b5cff", "#ff5c8a", "#14a08d", "#f2a33a", "#3a86ff", "#b444e8", "#e0573f", "#2bb3c0"] };
+function mxRead() {
+  const v = (id) => $("#" + id).value, preset = v("mx_preset");
+  const sp = S.presets.find((x) => x.name === preset);
+  return { preset, orientation: v("mx_orient"), size_in: sp ? [sp.w, sp.h] : [parseFloat(v("mx_sw")) || 8.27, parseFloat(v("mx_sh")) || 11.69],
+    margin_in: Math.max(0, parseFloat(v("mx_margin")) || 0), gap_in: Math.max(0, parseFloat(v("mx_gap")) || 0),
+    align: $("#mx_align .on")?.dataset.al || "top", cut_marks: v("mx_cut") !== "none", cut_style: v("mx_cut") === "none" ? "corners" : v("mx_cut"),
+    rotate: $("#mx_rotate").checked, label: $("#mx_label").checked };
+}
+const mxChosen = () => $$("#mixSizes input:checked").map((i) => i.value);
+async function openMixed() {
+  S.settings = await api("/api/settings");
+  if (!S.presets.length) S.presets = (await api("/api/sheets")).presets;
+  const m = S.settings.config.mixed_sheet || {};
+  $("#mx_preset").innerHTML = S.presets.map((x) => `<option value="${esc(x.name)}">${esc(x.name)} — ${fmtIn(x.w)} × ${fmtIn(x.h)} in</option>`).join("") + '<option value="Custom">Custom size…</option>';
+  $("#mx_preset").value = m.preset || "A4"; $("#mx_orient").value = m.orientation || "portrait";
+  $("#mx_sw").value = (m.size_in || [8.27])[0]; $("#mx_sh").value = (m.size_in || [0, 11.69])[1];
+  $("#mx_margin").value = m.margin_in ?? 0.2; $("#mx_gap").value = m.gap_in ?? 0.12;
+  $("#mx_cut").value = m.cut_marks === false ? "none" : (m.cut_style || "corners");
+  $("#mx_rotate").checked = m.rotate !== false; $("#mx_label").checked = m.label !== false;
+  $$("#mx_align button").forEach((b) => b.classList.toggle("on", b.dataset.al === (m.align || "top")));
+  $("#mixSizes").innerHTML = Object.entries(products()).map(([k, v], i) => `<label class="mix-size"><input type="checkbox" value="${esc(k)}" ${v.mix ? "checked" : ""}>
+    <i style="background:${MX.colors[i % MX.colors.length]}"></i><span><b>${esc(v.label || k)}</b><span class="muted small">${esc(sizeText(v.size_in))}</span></span></label>`).join("");
+  $("#mx_problem").textContent = "";
+  $("#mxCustomRow").hidden = $("#mx_preset").value !== "Custom";
+  $("#mixedModal").classList.add("open");
+  mxPreview(0);
+}
+function mxPreview(delay = 150) {
+  clearTimeout(MX.timer);
+  MX.timer = setTimeout(async () => {
+    try {
+      const chosen = mxChosen();
+      const r = await api("/api/mixed/preview", { json: { sheet: mxRead(), sizes: chosen, each: 2 } });
+      const [W, H] = r.sheet_in, pad = Math.max(W, H) * 0.04, keys = Object.keys(products());
+      const col = (k) => MX.colors[keys.indexOf(k) % MX.colors.length];
+      const m = r.margin_in || 0;
+      $("#mixSvg").outerHTML = `<svg id="mixSvg" viewBox="${-pad} ${-pad} ${W + 2 * pad} ${H + 2 * pad}" preserveAspectRatio="xMidYMid meet">
+        <rect x="0" y="0" width="${W}" height="${H}" fill="#fff" stroke="#d6d9e6" stroke-width="${W / 300}"/>
+        ${m ? `<rect x="${m}" y="${m}" width="${W - 2 * m}" height="${H - 2 * m}" fill="none" stroke="#b9bdd3" stroke-width="${W / 400}" stroke-dasharray="${W / 80} ${W / 120}"/>` : ""}
+        ${r.pieces.map((p) => `<rect x="${p.box[0]}" y="${p.box[1]}" width="${p.box[2]}" height="${p.box[3]}" rx="${Math.min(p.box[2], p.box[3]) * 0.04}" fill="${col(p.product)}" opacity=".85"/>`).join("")}</svg>`;
+      $("#mixTxt").textContent = !chosen.length ? "Tick the sizes that should share this sheet." : r.sheets > 1
+        ? `Example: two photos of each size need ${r.sheets} sheets; the first is shown.` : `Example: two photos of each size fit on one sheet.`;
+      $("#mx_problem").textContent = r.too_big.length ? `Too big for this sheet: ${r.too_big.join(", ")}` : "";
+      $("#mx_save").disabled = !!r.too_big.length;
+    } catch (err) { $("#mx_problem").textContent = err.message; }
+  }, delay);
+}
+$("#mixedBtn").onclick = () => openMixed().catch((err) => toast(err.message));
+$("#mixedModal").addEventListener("input", (e) => {
+  if (e.target.id === "mx_preset") $("#mxCustomRow").hidden = e.target.value !== "Custom";
+  mxPreview();
+});
+$("#mx_align").onclick = (e) => { const b = e.target.closest("[data-al]"); if (!b) return; $$("#mx_align button").forEach((x) => x.classList.toggle("on", x === b)); mxPreview(0); };
+$("#mx_save").onclick = async () => {
+  $("#mx_problem").textContent = "";
+  try {
+    await api("/api/settings", { json: { mixed_sheet: mxRead() } });
+    const chosen = new Set(mxChosen());
+    for (const [k, v] of Object.entries(products())) {
+      if (!!v.mix !== chosen.has(k)) await api(`/api/products/${encodeURIComponent(k)}`, { method: "PUT", json: { ...v, mix: chosen.has(k) } });
+    }
+    S.settings = await api("/api/settings");
+    await refreshState();
+    if (S.page === "products") openProducts();
+    $("#mixedModal").classList.remove("open");
+    toast(chosen.size ? `Mixed sheet saved: ${chosen.size} size(s) print together` : "Mixed sheet off: every size has its own sheets", "info");
+  } catch (err) { $("#mx_problem").textContent = err.message; }
+};

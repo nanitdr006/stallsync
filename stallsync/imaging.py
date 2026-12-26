@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image, ImageColor, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
-from .layout import compute_layout
+from .layout import compute_layout, place_cells
 
 log = logging.getLogger("stallsync.imaging")
 
@@ -214,10 +214,11 @@ def get_font(px: int) -> ImageFont.ImageFont:
     return ImageFont.load_default(px)
 
 
-def render_text(text_cfg: dict, event: dict) -> str:
+def render_text(text_cfg: dict, event: dict, values: dict | None = None) -> str:
     date = event.get("date_text") or _dt.date.today().strftime("%d %b %Y")
+    name = str((values or {}).get("name") or "")
     try:
-        return str(text_cfg.get("content", "")).format(event=event.get("name", ""), date=date)
+        return str(text_cfg.get("content", "")).format(event=event.get("name", ""), date=date, name=name)
     except (KeyError, IndexError, ValueError):
         return str(text_cfg.get("content", ""))
 
@@ -279,12 +280,7 @@ def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Pa
                 template_rel = product["template_landscape"]
 
     canvas = Image.new("RGB", (pw, ph), ImageColor.getrgb(product.get("fit_background") or "#ffffff"))
-    area = product.get("photo_area") or [0, 0, 1, 1]
-    ax, ay, aw, ah = area
-    box = [int(round(ax * pw)), int(round(ay * ph)), int(round((ax + aw) * pw)), int(round((ay + ah) * ph))]
-    b = inches_to_px(product.get("border_in", 0) or 0, int(product["dpi"]))
-    if b and box[2] - box[0] > 2 * b and box[3] - box[1] > 2 * b:  # white border around the photo
-        box = [box[0] + b, box[1] + b, box[2] - b, box[3] - b]
+    box = photo_window(product, pw, ph)
     size = (max(1, box[2] - box[0]), max(1, box[3] - box[1]))
 
     photo = fit_photo(im, size, product.get("crop", "center"), manual_crop, product.get("fit_background"))
@@ -300,9 +296,49 @@ def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Pa
 
     text_cfg = product.get("text") or {}
     if text_cfg.get("enabled"):
-        draw_text(canvas, render_text(text_cfg, event), text_cfg.get("area", [0, 0.9, 1, 0.1]),
+        area = text_cfg.get("area", [0, 0.9, 1, 0.1])
+        bottom = frame_sides(product)[2]
+        if text_cfg.get("in_frame", True) and bottom > 0:  # words go in the white space under the photo
+            fb = inches_to_px(bottom, int(product["dpi"]))
+            area = [0.04, (ph - fb) / ph, 0.92, fb / ph]
+        draw_text(canvas, render_text(text_cfg, event, values), area,
                   float(text_cfg.get("size_pt", 10)), int(product["dpi"]), text_cfg.get("color", "#ffffff"))
     return canvas
+
+
+def frame_sides(product: dict) -> list[float]:
+    """White space (inches) above, right of, below and left of the photo: [top, right, bottom, left]."""
+    try:
+        t, r, b, l = (max(0.0, float(v or 0)) for v in (product.get("frame_in") or [0, 0, 0, 0]))
+    except (TypeError, ValueError):
+        return [0.0, 0.0, 0.0, 0.0]
+    return [t, r, b, l]
+
+
+def photo_window(product: dict, pw: int, ph: int) -> list[int]:
+    """Where the photo goes on a piece of pw x ph pixels: [x0, y0, x1, y1].
+
+    photo_area (fractions), then the even white border, then the white space per side
+    (polaroid style: more space below the photo than above)."""
+    dpi = int(product["dpi"])
+    ax, ay, aw, ah = product.get("photo_area") or [0, 0, 1, 1]
+    box = [int(round(ax * pw)), int(round(ay * ph)), int(round((ax + aw) * pw)), int(round((ay + ah) * ph))]
+    b = inches_to_px(product.get("border_in", 0) or 0, dpi)
+    if b and box[2] - box[0] > 2 * b and box[3] - box[1] > 2 * b:  # white border around the photo
+        box = [box[0] + b, box[1] + b, box[2] - b, box[3] - b]
+    t, r, bt, l = (inches_to_px(v, dpi) for v in frame_sides(product))
+    if (t or r or bt or l) and box[2] - box[0] > l + r + 4 and box[3] - box[1] > t + bt + 4:
+        box = [box[0] + l, box[1] + t, box[2] - r, box[3] - bt]
+    return box
+
+
+def photo_aspect(product: dict, landscape: bool = False) -> float:
+    """Width/height of the photo window of a product without a design."""
+    pw, ph = (float(v) for v in product["size_in"])
+    if landscape and product.get("match_orientation") and pw < ph:
+        pw, ph = ph, pw
+    x0, y0, x1, y1 = photo_window({**product, "dpi": 600}, int(round(pw * 600)), int(round(ph * 600)))
+    return (x1 - x0) / max(1, (y1 - y0))
 
 
 PRINT_JPEG_QUALITY = 100  # pieces and sheets keep every detail of the photo (no visible JPEG loss)
@@ -410,43 +446,48 @@ def draw_gap_logos(sheet: Image.Image, cells, cw, ch, logo: Image.Image, share: 
     return n
 
 
-def compose_sheet(pieces: list[Path | None], product: dict, label: str = "", gap_logo: dict | None = None) -> Image.Image:
-    """Arrange finished pieces on one sheet (white background). `None` leaves a slot empty.
-    gap_logo: {"image": PIL image, "size": 0.8, "margins": bool} puts a logo between pieces."""
-    dpi = int(product["dpi"])
-    lay = compute_layout(product)
-    px = lambda v: inches_to_px(v, dpi)  # noqa: E731
-    sw, sh = px(lay["sheet_in"][0]), px(lay["sheet_in"][1])
-    cw, ch = px(lay["piece_in"][0]), px(lay["piece_in"][1])
-    sheet = Image.new("RGB", (sw, sh), (255, 255, 255))
-    cells = [(px(x), px(y)) for x, y in lay["cells"]]
-    for (x, y), piece in zip(cells, pieces):
-        if piece is None:
-            continue
-        im = Image.open(piece)
-        im.load()
-        if (im.width > im.height) != (cw > ch) and cw != ch:
-            im = im.rotate(90, expand=True)
-        if im.size != (cw, ch):
-            im = ImageOps.fit(im, (cw, ch), Image.LANCZOS)
-        sheet.paste(im.convert("RGB"), (x, y))
-    if not cells:
-        return sheet
-    if gap_logo and gap_logo.get("image") is not None:
-        filled = [c for c, p in zip(cells, pieces) if p is not None]
-        draw_gap_logos(sheet, filled if len(filled) > 1 else cells, cw, ch, gap_logo["image"],
-                       gap_logo.get("size", 0.8), bool(gap_logo.get("margins")), px(0.12))
+CUT_STYLES = ("edge", "corners", "outline", "dashed")
+
+
+def cut_style(sheet_cfg: dict) -> str:
+    """How cutting lines are drawn ('' = none)."""
+    if not sheet_cfg.get("cut_marks"):
+        return ""
+    st = sheet_cfg.get("cut_style") or "edge"
+    return st if st in CUT_STYLES else "edge"
+
+
+def _dashed(d: ImageDraw.ImageDraw, a, b, fill, width: int, dash: int) -> None:
+    (x0, y0), (x1, y1) = a, b
+    length = max(abs(x1 - x0), abs(y1 - y0))
+    if length <= 0:
+        return
+    n = 0
+    while n < length:
+        e = min(length, n + dash)
+        f0, f1 = n / length, e / length
+        d.line([(x0 + (x1 - x0) * f0, y0 + (y1 - y0) * f0), (x0 + (x1 - x0) * f1, y0 + (y1 - y0) * f1)], fill=fill, width=width)
+        n += dash * 2
+
+
+def draw_cut_lines(sheet: Image.Image, boxes: list[tuple[int, int, int, int]], style: str, dpi: int) -> None:
+    """Cutting guides. edge = short marks in the sheet margin (one per row/column),
+    corners = marks at the corners of every piece, outline / dashed = a thin line round every piece.
+    Lines sit just outside each piece, so cutting on them leaves the piece clean."""
+    if not style or not boxes:
+        return
     d = ImageDraw.Draw(sheet)
-    left = min(x for x, _ in cells)
-    top = min(y for _, y in cells)
-    right = max(x for x, _ in cells) + cw
-    bottom = max(y for _, y in cells) + ch
-    if product["sheet"].get("cut_marks"):
-        grey = (150, 150, 150)
+    sw, sh = sheet.size
+    grey = (150, 150, 150)
+    thin = max(1, round(dpi / 300))  # about 0.1 mm
+    if style == "edge":
         tick = max(12, dpi // 10)
-        xs = sorted({x for x, _ in cells} | {x + cw for x, _ in cells})
-        ys = sorted({y for _, y in cells} | {y + ch for _, y in cells})
-        # marks sit in the margin around the block of pieces (or on the edge when there is none)
+        left = min(b[0] for b in boxes)
+        top = min(b[1] for b in boxes)
+        right = max(b[2] for b in boxes)
+        bottom = max(b[3] for b in boxes)
+        xs = sorted({b[0] for b in boxes} | {b[2] for b in boxes})
+        ys = sorted({b[1] for b in boxes} | {b[3] for b in boxes})
         t_top, t_bot = (max(2, top - tick), top - 2) if top >= 6 else (0, tick)
         b_top, b_bot = (bottom + 2, min(sh - 2, bottom + tick)) if sh - bottom >= 6 else (sh - tick, sh)
         l_l, l_r = (max(2, left - tick), left - 2) if left >= 6 else (0, tick)
@@ -457,13 +498,108 @@ def compose_sheet(pieces: list[Path | None], product: dict, label: str = "", gap
         for y in ys:
             d.line([(l_l, y), (l_r, y)], fill=grey, width=2)
             d.line([(r_l, y), (r_r, y)], fill=grey, width=2)
-    if label and product["sheet"].get("label") and sh - bottom >= px(0.12):
-        size = max(10, int(dpi * 0.075))
-        font = get_font(size)
-        y = bottom + (sh - bottom - size) // 2 + (px(0.04) if product["sheet"].get("cut_marks") else 0)
-        y = min(y, sh - size - 4)
-        d.text((left + px(0.25) if product["sheet"].get("cut_marks") else left, y), label,
-               font=font, fill=(140, 140, 140))
+        return
+    if style == "corners":
+        arm = max(8, int(dpi * 0.1))  # 2.5 mm
+        off = max(1, int(dpi * 0.012))
+        for x0, y0, x1, y1 in boxes:
+            for cx, cy, sx, sy in ((x0, y0, -1, -1), (x1, y0, 1, -1), (x0, y1, -1, 1), (x1, y1, 1, 1)):
+                # one arm along each edge, starting just outside the corner
+                d.line([(cx + sx * off, cy), (cx + sx * (off + arm), cy)], fill=grey, width=thin + 1)
+                d.line([(cx, cy + sy * off), (cx, cy + sy * (off + arm))], fill=grey, width=thin + 1)
+        return
+    dash = max(6, int(dpi * 0.04))
+    for x0, y0, x1, y1 in boxes:
+        a, b = x0 - thin, y0 - thin
+        c, e = x1 + thin - 1, y1 + thin - 1
+        if style == "dashed":
+            for p, q in (((a, b), (c, b)), ((c, b), (c, e)), ((c, e), (a, e)), ((a, e), (a, b))):
+                _dashed(d, p, q, grey, thin, dash)
+        else:
+            d.rectangle([a, b, c, e], outline=(170, 170, 170), width=thin)
+
+
+def _paste_piece(sheet: Image.Image, piece: Path, box: tuple[int, int, int, int]) -> None:
+    x, y, x1, y1 = box
+    cw, ch = x1 - x, y1 - y
+    im = Image.open(piece)
+    im.load()
+    if (im.width > im.height) != (cw > ch) and cw != ch and im.width != im.height:
+        im = im.rotate(90, expand=True)
+    if im.size != (cw, ch):
+        im = ImageOps.fit(im, (cw, ch), Image.LANCZOS)
+    sheet.paste(im.convert("RGB"), (x, y))
+
+
+def _sheet_label(sheet: Image.Image, label: str, boxes, dpi: int, cut: str) -> None:
+    sw, sh = sheet.size
+    px = lambda v: inches_to_px(v, dpi)  # noqa: E731
+    bottom = max(b[3] for b in boxes)
+    left = min(b[0] for b in boxes)
+    if sh - bottom < px(0.12):
+        return
+    d = ImageDraw.Draw(sheet)
+    size = max(10, int(dpi * 0.075))
+    font = get_font(size)
+    y = bottom + (sh - bottom - size) // 2 + (px(0.04) if cut else 0)
+    y = min(y, sh - size - 4)
+    d.text((left + px(0.25) if cut else left, y), label, font=font, fill=(140, 140, 140))
+
+
+def piece_boxes(product: dict, n: int) -> tuple[dict, list[list[float]]]:
+    """Layout of the product and the box [x, y, w, h] (inches) of each of the first n pieces."""
+    lay = compute_layout(product)
+    w, h = lay["piece_in"]
+    cells = place_cells(lay, n, (product.get("sheet") or {}).get("align", "top"))
+    return lay, [[x, y, w, h] for x, y in cells]
+
+
+def compose_sheet(pieces: list[Path | None], product: dict, label: str = "", gap_logo: dict | None = None) -> Image.Image:
+    """Arrange finished pieces on one sheet (white background). `None` leaves a slot empty.
+    gap_logo: {"image": PIL image, "size": 0.8, "margins": bool} puts a logo between pieces."""
+    dpi = int(product["dpi"])
+    lay, boxes_in = piece_boxes(product, len(pieces))
+    px = lambda v: inches_to_px(v, dpi)  # noqa: E731
+    sw, sh = px(lay["sheet_in"][0]), px(lay["sheet_in"][1])
+    cw, ch = px(lay["piece_in"][0]), px(lay["piece_in"][1])
+    sheet = Image.new("RGB", (sw, sh), (255, 255, 255))
+    cells = [(px(x), px(y)) for x, y, _, _ in boxes_in]
+    for (x, y), piece in zip(cells, pieces):
+        if piece is not None:
+            _paste_piece(sheet, piece, (x, y, x + cw, y + ch))
+    if not cells:
+        return sheet
+    if gap_logo and gap_logo.get("image") is not None:
+        filled = [c for c, p in zip(cells, pieces) if p is not None]
+        draw_gap_logos(sheet, filled if len(filled) > 1 else cells, cw, ch, gap_logo["image"],
+                       gap_logo.get("size", 0.8), bool(gap_logo.get("margins")), px(0.12))
+    boxes = [(x, y, x + cw, y + ch) for x, y in cells]
+    cut = cut_style(product["sheet"])
+    draw_cut_lines(sheet, boxes, cut, dpi)
+    if label and product["sheet"].get("label"):
+        _sheet_label(sheet, label, boxes, dpi, cut)
+    return sheet
+
+
+def compose_mixed(items: list[tuple[Path | None, list[float]]], spec: dict, dpi: int, label: str = "") -> Image.Image:
+    """A sheet with pieces of different sizes. items: (finished piece, [x, y, w, h] inches)."""
+    from .layout import mixed_sheet_in
+
+    W, H = mixed_sheet_in(spec)
+    px = lambda v: inches_to_px(v, dpi)  # noqa: E731
+    sheet = Image.new("RGB", (px(W), px(H)), (255, 255, 255))
+    boxes = []
+    for piece, (x, y, w, h) in items:
+        box = (px(x), px(y), px(x) + px(w), px(y) + px(h))
+        boxes.append(box)
+        if piece is not None:
+            _paste_piece(sheet, piece, box)
+    if not boxes:
+        return sheet
+    cut = cut_style(spec)
+    draw_cut_lines(sheet, boxes, cut, dpi)
+    if label and spec.get("label"):
+        _sheet_label(sheet, label, boxes, dpi, cut)
     return sheet
 
 

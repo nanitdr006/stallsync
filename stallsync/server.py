@@ -19,9 +19,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, designs, imaging
+from . import __version__, designs, imaging, sizelib
 from .config import CROP_MODES, PRESETS, ConfigError, normalize_product, product_problems, resource_dir
-from .layout import compute_layout, preset_list
+from .layout import compute_layout, mixed_sheet_in, place_cells, preset_list
+from .printqueue import MIX, MIXED_LABEL
 from .ingest import safe_name
 from .report import build_report, list_events, report_csv
 
@@ -67,6 +68,28 @@ LOGIN_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><link
 <button class="primary big">Open dashboard</button>
 <p class="muted small">Sending photos from a phone? Open <a href="/up">/up</a> instead.</p>
 </form></body></html>"""
+
+
+def open_in_explorer(path: Path) -> bool:
+    """Show a folder in the file manager of this computer (File Explorer on Windows)."""
+    import subprocess
+    import sys
+
+    try:
+        if sys.platform == "win32":
+            import os
+
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        elif shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            return False
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.warning("could not open %s: %s", path, e)
+        return False
 
 
 def create_app(hub, public_only: bool = False) -> FastAPI:
@@ -202,8 +225,18 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
             out[k] = {"label": v.get("label", k), "size_in": v.get("size_in"), "price": v.get("price", 0),
                       "slots": lay["count"], "sheet": v["sheet"].get("preset"), "sheet_in": lay["sheet_in"],
                       "piece_in": lay["piece_in"], "cells": lay["cells"], "design": v.get("design") or "",
-                      "photo_aspect": piece_photo_aspect(k, v)}
+                      "photo_aspect": piece_photo_aspect(k, v), "mix": bool(v.get("mix")),
+                      "align": v["sheet"].get("align", "top")}
+        if any(v.get("mix") for v in cfg.get("products").values()):
+            spec = cfg.get("mixed_sheet") or {}
+            out[MIX] = {"label": MIXED_LABEL, "size_in": None, "price": 0, "slots": None, "mixed": True,
+                        "sheet": spec.get("preset"), "sheet_in": list(mixed_sheet_in(spec)), "piece_in": None, "cells": [],
+                        "design": "", "align": spec.get("align", "top"),
+                        "sizes": [k for k, v in cfg.get("products").items() if v.get("mix")]}
         return out
+
+    def queue_key_ok(key: str) -> bool:
+        return key in (cfg.get("products") or {}) or (key == MIX and key in products_info())
 
     @app.get("/api/state")
     async def state():
@@ -216,7 +249,7 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
             "active_product": cfg.get("active_product"),
             "products": products_info(),
             "photos": db.photos(limit=300),
-            "jobs": db.jobs(limit=30),
+            "jobs": db.jobs(limit=30, shown_only=True),
             "devices": db.devices(),
             "queue": hub.queue.state(),
             "stats": db.stats(),
@@ -260,7 +293,7 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
     @app.get("/api/sheet/pdf")
     async def waiting_pdf(product: str, sheet: int = 0):
         """A sheet that is still filling, at full quality, as a PDF (nothing is printed)."""
-        if product not in (cfg.get("products") or {}):
+        if not queue_key_ok(product):
             raise HTTPException(404)
         try:
             data = await run_in_threadpool(hub.queue.pending_sheet_pdf, product, max(0, sheet))
@@ -338,10 +371,7 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         pw, ph = (float(v) for v in p["size_in"])
         if dz:
             return designs.photo_aspect(dz, pw, ph)
-        b = float(p.get("border_in") or 0)
-        w, h = max(0.1, pw - 2 * b), max(0.1, ph - 2 * b)
-        area = p.get("photo_area") or [0, 0, 1, 1]
-        return (w * area[2]) / (h * area[3])
+        return imaging.photo_aspect(p)
 
     def frame_info(pid: str | None = None) -> dict:
         """Shape of the photo on a product (default: the active one), for the camera's guide frame."""
@@ -413,7 +443,8 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/photos/{pid}/look.jpg")
-    async def photo_look(pid: int, adj: str = "", size: int = 640, design: str | None = None, texts: str = "", name: str | None = None):
+    async def photo_look(pid: int, adj: str = "", size: int = 640, design: str | None = None, texts: str = "",
+                         name: str | None = None, crop: str = ""):
         """The finished piece with a colour look applied (small; for the photo editor)."""
         import json as _json
 
@@ -442,10 +473,21 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
             except ValueError:
                 raise HTTPException(400, "bad texts")
         dz = hub.ingestor.design_for(q, product)
+        manual = p.get("crop")
+        if crop == "auto":  # preview of "Auto crop" before it is saved
+            manual = None
+        elif crop:
+            try:
+                c = [float(v) for v in _json.loads(crop)]
+                if len(c) != 4 or any(not (0 <= v <= 1.0001) for v in c):
+                    raise ValueError
+                manual = c
+            except (ValueError, TypeError):
+                raise HTTPException(400, "bad crop")
 
         def render() -> bytes:
             img = imaging.process_photo(Path(p["orig_path"]), small, look, cfg.get("event", {}),
-                                        cfg.path.resolve().parent, manual_crop=p.get("crop"), design=dz,
+                                        cfg.path.resolve().parent, manual_crop=manual, design=dz,
                                         values={"name": q.get("name") or "", "texts": q.get("texts") or {}})
             buf = io.BytesIO()
             img.save(buf, "JPEG", quality=85)
@@ -579,7 +621,7 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
     @app.get("/api/sheet/preview.jpg")
     async def pending_sheet(product: str, sheet: int = 0):
         """The sheet being filled, as it will print (live preview on the Live page)."""
-        if product not in (cfg.get("products") or {}):
+        if not queue_key_ok(product):
             raise HTTPException(404)
         data = await run_in_threadpool(hub.queue.preview_sheet, product, max(0, sheet))
         return Response(data, media_type="image/jpeg", headers=NO_CACHE)
@@ -617,9 +659,37 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
             hub.queue.retry(jid)
         elif action == "cancel":
             hub.queue.cancel(jid)
+        elif action == "delete":
+            if not await run_in_threadpool(hub.queue.delete_job, jid):
+                raise HTTPException(409, "Only printed, cancelled or failed sheets can be deleted. Cancel it first.")
         else:
             raise HTTPException(404)
         return {"ok": True}
+
+    @app.post("/api/jobs/delete_all")
+    async def jobs_delete_all():
+        """Take every printed / cancelled sheet off the Recent sheets list (sales totals stay)."""
+        n = 0
+        for j in hub.db.jobs(limit=100_000, shown_only=True):
+            if j["status"] in ("done", "cancelled") and await run_in_threadpool(hub.queue.delete_job, j["id"], False):
+                n += 1
+        bus.publish("jobs_deleted", count=n)
+        return {"ok": True, "count": n}
+
+    @app.post("/api/open_folder")
+    async def open_folder(body: dict | None = None):
+        """Open the hot folder (or the data folder) in Windows File Explorer on this laptop."""
+        which = (body or {}).get("which", "hotfolder")
+        if which == "hotfolder":
+            folders = [cfg.resolve(f) for f in cfg.get("sources.hot_folders", []) or []]
+            target = folders[0] if folders else cfg.resolve("hotfolder")
+        elif which == "sheets":
+            target = cfg.event_dir() / "sheets"
+        else:
+            target = cfg.path.resolve().parent
+        target.mkdir(parents=True, exist_ok=True)
+        ok = await run_in_threadpool(open_in_explorer, target)
+        return {"ok": ok, "path": str(target)}
 
     @app.get("/api/printers")
     async def printers():
@@ -683,6 +753,8 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
             hub.queue.print_full_sheets()
         if "customer" in changes:
             hub.internet.apply()
+        if "mixed_sheet" in changes or "products" in changes:
+            await run_in_threadpool(hub.queue.rebucket)
         bus.publish("settings", settings=settings_payload())
         resp = JSONResponse(settings_payload())
         if pin() and pin() != old_pin:
@@ -709,7 +781,49 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
             lay = compute_layout(p)
         except Exception:  # noqa: BLE001
             lay = None
-        return {"problems": probs, "layout": lay, "product": p}
+        example = None
+        if lay and lay["count"] > 2:  # how a part-full sheet looks with the chosen placement
+            n = max(1, min(lay["count"] - 1, (lay["count"] + 2) // 3))
+            example = {"n": n, "cells": place_cells(lay, n, p["sheet"].get("align", "top"))}
+        try:  # where the photo sits on one piece (fractions), for the drawing of the white space
+            pw, ph = (float(v) for v in p["size_in"])
+            k = 300
+            x0, y0, x1, y1 = imaging.photo_window({**p, "dpi": k}, int(round(pw * k)), int(round(ph * k)))
+            window = [x0 / (pw * k), y0 / (ph * k), (x1 - x0) / (pw * k), (y1 - y0) / (ph * k)]
+        except Exception:  # noqa: BLE001
+            window = [0, 0, 1, 1]
+        return {"problems": probs, "layout": lay, "product": p, "example": example, "window": window}
+
+    @app.get("/api/sizes/library")
+    async def size_library():
+        return sizelib.library()
+
+    @app.get("/api/sizes/library/{entry}")
+    async def size_from_library(entry: str):
+        p = sizelib.product_from(entry)
+        if not p:
+            raise HTTPException(404, "no such ready-made size")
+        return {"product": normalize_product(p)}
+
+    @app.post("/api/mixed/preview")
+    async def mixed_preview(body: dict):
+        """Sample of the mixed sheet: two pieces of each chosen size, packed as they would print."""
+        from .config import normalize_mixed
+        from .layout import align_placed, pack_mixed
+
+        spec = normalize_mixed(body.get("sheet") or cfg.get("mixed_sheet") or {})
+        prods = cfg.get("products") or {}
+        chosen = [k for k in (body.get("sizes") or []) if k in prods]
+        sizes, labels = [], []
+        for k in chosen:
+            for _ in range(int(body.get("each", 2))):
+                sizes.append(tuple(prods[k]["size_in"]))
+                labels.append(k)
+        packed = pack_mixed(spec, sizes) if sizes else []
+        too_big = [prods[k].get("label", k) for k in chosen if not pack_mixed(spec, [tuple(prods[k]["size_in"])])]
+        first = align_placed(spec, packed[0], spec.get("align", "top")) if packed else []
+        return {"sheet_in": list(mixed_sheet_in(spec)), "margin_in": spec.get("margin_in", 0), "sheets": len(packed),
+                "pieces": [{"product": labels[p["i"]], "box": p["box"]} for p in first], "too_big": too_big, "spec": spec}
 
     def check_pid(pid: str) -> str:
         import re
@@ -725,7 +839,7 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
             await run_in_threadpool(cfg.set_product, pid, product)
         except ConfigError as e:
             raise HTTPException(400, str(e))
-        hub.queue.publish_state()
+        await run_in_threadpool(hub.queue.rebucket)
         bus.publish("settings", settings=settings_payload())
         return {"ok": True, "product": cfg.product(pid)}
 
@@ -918,8 +1032,47 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         values = {"name": str(body.get("name") or ""), "texts": clean_texts(body.get("texts") or {}),
                   "event": cfg.get("event.name") or "", "date": cfg.get("event.date_text") or ""}
         mx = max(200, min(int(body.get("max_px") or 700), 1400))
-        data = await run_in_threadpool(designs.preview_jpeg, d, size, photo, values, mx)
+        skip = str(body.get("skip") or "") or None
+        data = await run_in_threadpool(designs.preview_jpeg, d, size, photo, values, mx, 85, skip)
         return Response(data, media_type="image/jpeg", headers=NO_CACHE)
+
+    async def editor_inputs(body: dict):
+        d = designs.clean_design(body.get("design") or {})
+        size = piece_in(body.get("product"))
+        photo = None
+        pid = body.get("photo_id")
+        if pid:
+            p = hub.db.photo(int(pid))
+            src = p and (p.get("orig_path"))
+            if src and Path(src).exists():
+                photo = await run_in_threadpool(imaging.open_oriented, Path(src), 1400)
+        values = {"name": str(body.get("name") or ""), "texts": clean_texts(body.get("texts") or {}),
+                  "event": cfg.get("event.name") or "", "date": cfg.get("event.date_text") or ""}
+        return d, size, photo, values
+
+    @app.get("/api/designs/doodle/{kind}.png")
+    async def designs_doodle(kind: str):
+        data = designs.doodle_png(kind)
+        if data is None:
+            raise HTTPException(404, "no such doodle")
+        return Response(data, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+    @app.post("/api/designs/part.png")
+    async def designs_part(body: dict):
+        """One element of a design alone, on a see-through piece: the editor drags it over the rest."""
+        d, size, photo, values = await editor_inputs(body)
+        key = str(body.get("key") or "")
+        if key not in designs.element_keys(d):
+            raise HTTPException(404, "no such element")
+        mx = max(200, min(int(body.get("max_px") or 700), 1400))
+        data = await run_in_threadpool(designs.part_png, d, size, photo, values, mx, key)
+        return Response(data, media_type="image/png", headers=NO_CACHE)
+
+    @app.post("/api/designs/boxes")
+    async def designs_boxes(body: dict):
+        """Where every element of a design is drawn, for clicking, handles and snapping."""
+        d, size, _photo, values = await editor_inputs(body)
+        return await run_in_threadpool(designs.element_boxes, d, size, values, 360)
 
     @app.get("/api/designs/{did}/thumb.jpg")
     @app.get("/api/customer/thumb/{did}.jpg")

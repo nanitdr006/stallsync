@@ -74,8 +74,18 @@ Many newer Canon bodies (for example the R5, R5 Mark II, R6 Mark II, R3 and R1) 
 
 Each camera gets its own login (cam1, cam2…), so the dashboard shows which camera took each photo.
 
-### Option C: Canon without FTP
-Use Canon **Camera Connect** on an Android phone with *Auto transfer* on, then forward from the phone with Syncthing (see 5B).
+### Option C: Canon over Wi-Fi without FTP (EOS R100, R50, R10, R8, R7, M50, 200D, 90D…)
+These cameras have no FTP, but **EOS Utility over Wi-Fi** sends every shot straight into the hot folder. No internet is needed at the stall: the camera and laptop only talk to each other through your own router. The same steps are in the app under **Phones & cameras → Canon over Wi-Fi with EOS Utility**.
+
+1. **Router and laptop (one time).** Use your own travel router (the stall Wi-Fi), not the venue's Wi-Fi. Connect the laptop to it with a **LAN cable** if you can. The R100 uses **2.4 GHz only**: keep 2.4 GHz switched on in the router, on a fixed channel (1, 6 or 11) with 20 MHz width. In Windows, set the stall Wi-Fi to **Private network**. Install **Canon EOS Utility** at home (it needs internet only once, to download).
+2. **Pair the camera (one time).** Camera: **Wireless settings → Wi-Fi settings → Wi-Fi: Enable**. Then **Wi-Fi/Bluetooth connection → Remote control (EOS Utility) → Add a device**, pick the stall Wi-Fi, type its password, IP address **Auto**. On the laptop open EOS Utility → **Pairing over Wi-Fi/LAN**, pick the camera, then press **OK** on the camera.
+3. **Send photos to Dear Moments.** In EOS Utility click **Remote Shooting**. **Preferences → Destination Folder**: choose the hot folder (the **📂 Hot folder** button in the app opens it, and **Copy the folder path** gives you the path). **Preferences → Linked Software: None**. On the camera: image quality **JPEG M** (arrives faster), **Auto power off: Disable**, Bluetooth off. Every photo now appears in **Live photos** in 2–4 seconds.
+4. **So it never drops.** Router within 3–5 m of you and up high; laptop charging with Sleep set to **Never**; keep EOS Utility open; carry spare camera batteries (Wi-Fi uses more); phone hotspot off and *Connect automatically* unticked on other Wi-Fi networks. If it drops: close EOS Utility, turn the camera off and on, open EOS Utility, **Remote Shooting**.
+
+You can also use Canon **Camera Connect** on an Android phone with *Auto transfer* on and forward from the phone with Syncthing (see 5B).
+
+### The hot folder
+Any photo put into the hot folder prints like the others: from EOS Utility, digiCamControl, a card reader, or simply **copy and paste**. Press **📂 Hot folder** on Live photos (or on Phones & cameras) to open it in Windows Explorer.
 
 ## 5. Connect Android phones
 
@@ -162,12 +172,11 @@ Open **Designs** in the dashboard. A design is the frame, words and decorations 
 - **13 ready designs:** love doodles with a name, *Together is my favorite place to be* (maroon with gold confetti), *Together forever* wave, *Little joy* cloud and rainbow, wood polaroid with your text, red polaroid with a heart, classic white, black polaroid, happy birthday, wedding gold (Mr & Mrs + date), best friends, made with love (paper), heart window.
 - **Design for each size:** at the top of the page, choose a design for each size. New photos of that size get it, and photos not printed yet change too. Choose *No design* for the plain photo.
 - **One photo, its own design:** on a photo press **Edit → 🖼 Design**. Pick a design, type the **name** (for `{name}`) and any words. **Select several photos → 🖼 Design** gives them all the same design.
-- **Make or change a design:** press **✎ Edit** on a design, or **+ New design**. The preview shows exactly what prints, on any size and with any of your photos:
-  - *Basics:* name, background (one colour, two colours, light wood, paper, or a picture), a frame picture on top, and whether customers may choose it.
-  - *Photo:* where the photo goes (quick buttons: full photo, polaroid, even border, small window), round corners, rectangle / circle / heart shape, border and shadow.
-  - *Words:* any number of texts with font, colour, size, position, alignment, capitals, letter spacing, turn and shadow. Write `{name}`, `{event}` or `{date}`, and put a word between `*stars*` to give it a second font and colour (like *is my **favorite** place to be*). Tick *Can be changed per photo* so staff and customers can type their own words.
-  - *Decorations:* doodles around the photo (love, stars or flowers), confetti, hearts, sparkles, wave band, cloud, rainbow, swirl with heart, underline, box / border line, and any picture or sticker you upload.
-  - Bundled designs are never changed: saving one makes your own copy. **Save as a copy** makes variations.
+- **Make or change a design (drag and drop):** press **✎ Edit** on a design, or **+ New design**. The editor works like a design app, and the middle shows exactly what prints, on any size and with any of your photos:
+  - **Click** the photo, words or a picture to choose it. **Drag** to move it (pink guide lines snap it to the middle and edges; hold Alt to stop snapping), pull a **corner** to resize it, pull **⟳** to turn it. Arrow keys nudge it (Shift for bigger steps), **Delete** removes it, **Ctrl+D** copies it, **Ctrl+Z / Ctrl+Y** undo and redo. Zoom with **− / +**.
+  - On the left: **Templates** (start from any design), **Text** (ready text styles: heading, name in script, hand writing, event & date, big bold and more), **Elements** (shapes: circle, star, triangle, diamond, ribbon banner, speech bubble, badge, arch, filled or outline; love doodles: heart, key, love letter, cupid arrow, lock, flower…; hearts, sparkles, rainbow, cloud, wave, swirl, underline, box / border; confetti and doodles spread round the photo), **Uploads** (your logos and stickers), **Background** (colour swatches, two colours, wood, paper, a picture, a frame picture on top) and **Layers** (bring forward, send backward, delete; anything can go *behind the photo*).
+  - On the right: the settings of what you chose: font, colour, size, letter spacing, turn, capitals, shadow, line up left/centre/right/top/middle/bottom, photo shape (rectangle, circle, heart), round corners, border and shadow. Write `{name}`, `{event}` or `{date}`, and put a word between `*stars*` to give it a second font and colour. Tick *Can be changed for each photo* so staff and customers can type their own words.
+  - Bundled designs are never changed: saving one makes your own copy. **Save as a copy** makes variations. Closing with unsaved changes asks first.
 - **Upload a PNG frame:** a PNG with a see-through window (from Canva or Photoshop). Dear Moments finds the window and puts the photo there; add words on top if you like.
 - **Fonts:** 20 fonts are included (script, handwriting, bold and elegant styles, all free to use: see `web/fonts/LICENSES.txt`). **Add a font** takes any `.ttf` or `.otf` file you have the right to use.
 - **Logo between photos:** on **Printing → Logo between photos**, switch it on to print your logo in every white gap between two photos on the sheet (for example the 2×2 sheets). Upload your own logo (a PNG with a see-through background) or use the Dear Moments heart, choose the size, the sizes that get it, and *also in the blank edge*. The logo needs room: set **Gap between photos** to 0.3–0.4 in with *Set for ticked sizes* (0.1 in gives a tiny logo). The sheet previews show it.
@@ -207,12 +216,23 @@ Every product is one magnet or print size, printed as the plain photo on a **whi
   | 2 × 3 in | 10 | 25 |
   | 2.5 × 3.5 in | 9 | 18 |
 
-- **Margin, gap, cut marks**, a small sheet number at the bottom, *Turn sheet* (best fit, portrait, landscape), or a **fixed grid** (columns × rows).
+- **Ready-made sizes:** **+ New size** opens a library like a design app: magnets (2×2 to 3×4), **polaroid-style** magnets and instant-photo sizes (classic, mini, square, wide), **visiting cards** (3.5×2 in, 10 on A4) and business cards (85×55 mm), gift tags, postcards, greeting cards, invitations, **passport and ID photos** (35×45 mm, 2×2 in, stamp, visa), photo prints (4×6, 5×7, wallet, square, A5, A4), photo strips, bookmarks, badges, keychains and coasters. Search or pick a group, then change anything before you save.
+- **White space round the photo:** set the white space at the top, bottom, left and right of every piece. **Polaroid style** gives a thin border above and a wide strip below (for example 0.14 in above and 0.58 in below on 2.5×3). Words printed on each piece go in that bottom strip. Quick buttons: None, Even border, Polaroid style, Strip below only.
+- **Where photos sit on a sheet that is not full:** **Top**, **Middle** or **Bottom**. With 3 or 4 photos, *Middle* prints them in the middle of the page with white space above and below. Change it on the size, or right on the sheet card in Live photos / Print queue. *Part-full sheet* in the preview shows it.
+- **Cutting lines for each piece:** marks in the sheet margin, marks at every corner, a thin line round each piece or a dashed line round each piece, drawn at the exact size of each piece.
+- **Mixed sheet: different sizes on the same sheet.** Press **▦ Mixed sheet**, tick the sizes that share one sheet (for example 2×2, 2×3 and 2.5×3.5 magnets), choose the paper, margin, gap, where the photos sit and the cutting lines. Their photos then fill one shared sheet (shown as **Mixed** in the sheet tabs), packed tightly and never moving a piece already placed. Sales still count each piece as its own size.
+- **Margin, gap**, a small sheet number at the bottom, *Turn sheet* (best fit, portrait, landscape), or a **fixed grid** (columns × rows).
 - **Photo options:** crop (faces kept in the middle, centre, or whole photo), a thin **white border** around each piece, print quality (DPI), turning the piece for landscape photos, and an optional PNG frame or text if you ever want them.
 - **Price** per piece, used by Sales.
 - **New size**, **Duplicate**, **Delete**, **Save**, or **Save & use for new photos**.
 
 Other settings: colour style (natural, indoor, outdoor, warm, vivid, black and white) with brightness, contrast and colour sliders. Press **Apply to photos not printed yet** after changing them.
+
+### Crop: zoom and move each photo
+On a photo press **Edit → ✂ Crop**. Drag the bright frame to choose what prints; zoom with **+ / −**, the slider, the mouse wheel or a pinch, and move the frame **left, right, up and down** with the arrow buttons or arrow keys. **Centre** puts it back in the middle, **Auto crop** keeps faces in the picture. **How it prints** shows the finished piece (with its white space and design) as you move.
+
+### Recent sheets
+On **Print queue → Recent sheets**, **🗑** deletes a printed or cancelled sheet from the list (its picture and PDF are removed to free space), and **Delete printed sheets** clears them all. Sales still count them.
 
 ## 11. Why it is fast
 
@@ -265,6 +285,8 @@ Code layout: `stallsync/layout.py` (sheet presets and auto arrange), `imaging.py
 `server.py` (API and WebSocket), `updater.py`, `main.py` (tray app), `web/` (dashboard and phone page).
 
 ## Version history
+
+- **3.7:** a **drag-and-drop design editor** like a design app (move, resize and turn anything with snap guides, undo/redo, layers, templates, text styles, new shapes and love doodles, uploads, backgrounds); **ready-made sizes** (polaroid style, instant photo, visiting and business cards, passport photos, photo prints, strips, bookmarks and more); **white space per side** of each piece (polaroid style: more space below, words in the strip); photos on a part-full sheet can sit at the **top, middle or bottom**; **cutting lines for each piece** (corner marks, thin or dashed outline, margin marks); a **mixed sheet** that prints different sizes together; crop with **zoom and move left/right/up/down** and a live print preview; **delete recent sheets**; a **📂 Hot folder** button; step-by-step **Canon Wi-Fi with EOS Utility** guide (R100 and other cameras without FTP). Everything works offline.
 
 - **3.6:** Apple-style look: calm greys, a clean sidebar with the selected page in your accent colour, a frosted-glass toolbar, Mac-style buttons, switches and segmented controls, notification banners at the top right, windows that zoom open from where you click with red/yellow/green window buttons, pages that slide in from the direction you are going, and a soft app-opening animation; choose an **accent colour** and **Automatic** light/dark (follows Windows); a clear bundled font (Inter, works offline); fixed the totals and printer cards replaying their entrance animation on every update.
 

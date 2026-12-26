@@ -43,7 +43,7 @@ Python package `stallsync/` (app name "Dear Moments"; `__version__` in `stallsyn
 | `poster.py`, `report.py` | printable QR poster, sales CSV |
 
 Web (`web/`, plain HTML/CSS/JS, no build step): `dashboard.html`, `dashboard.js`, `style.css`,
-`motion.js` (global `M`: gliders, count-up, fly photo-to-sheet / sheet-to-printer, swap, stagger, window zoom),
+`studio.js` (design editor; shares the page's global scope with `dashboard.js`, so never reuse a top-level name), `motion.js` (global `M`: gliders, count-up, fly photo-to-sheet / sheet-to-printer, swap, stagger, window zoom),
 `upload.html` (phone camera), `customer.html` (customer QR upload). Brand files and the bundled Inter font are in `web/brand/`.
 Fonts for designs in `fonts/`, design assets in `designs/assets/`.
 
@@ -85,6 +85,6 @@ open every page, watch for JS errors, check light and dark, take screenshots at 
 3.0 Windows installer + one-click updates, sheet presets and custom sizes · 3.1 new name and logo, sheet preview, photo colour editing, print settings, live phone camera ·
 3.2 preview for every size, full sheets wait for Print, phone frame sizes · 3.3 designs, fonts, logo in sheet gaps, customer QR upload, poster ·
 3.4 original quality, PDF of every sheet, instant print, customers over mobile data · 3.5 smooth animations, grouped menu, faster loading ·
-3.6 Apple-style look and transitions, accent colour, automatic light/dark.
+3.6 Apple-style look and transitions, accent colour, automatic light/dark · 3.7 drag-and-drop design editor (`web/studio.js`), ready-made sizes (`sizelib.py`), white space per side, placement top/middle/bottom, cutting lines per piece, mixed sheet (key `_mix`), crop zoom and move, delete recent sheets, hot folder button, Canon EOS Utility Wi-Fi guide.
 
 Ideas not built yet (only if the user asks): a native Android app for staff phones (better camera, auto-send gallery photos, finds the laptop by itself, sideloaded APK built by CI), a customer QR gallery, cloud sync when internet is available.

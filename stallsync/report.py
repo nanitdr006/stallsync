@@ -16,6 +16,9 @@ def _price(cfg, product_id: str) -> float:
         return 0.0
 
 
+MIX = "_mix"  # the shared mixed sheet (see printqueue.py)
+
+
 def build_report(db, cfg) -> dict:
     products = cfg.get("products") or {}
     photos = {p["id"]: p for p in db.q("SELECT id, source, product, status, prints FROM photos")}
@@ -28,12 +31,18 @@ def build_report(db, cfg) -> dict:
         if j.get("finished"):
             hour = int(j["finished"] // 3600 * 3600)
             hourly[hour] = hourly.get(hour, 0) + len(j["photo_ids"])
-        pid = j["product"]
-        row = per_product.setdefault(pid, {"product": pid, "label": products.get(pid, {}).get("label", pid),
-                                           "price": _price(cfg, pid), "pieces": 0, "sheets": 0, "amount": 0.0})
-        row["sheets"] += 1
-        row["pieces"] += len(j["photo_ids"])
-        row["amount"] += len(j["photo_ids"]) * row["price"]
+        # a mixed sheet holds several sizes: each piece counts for its own size and price
+        mixed = j["product"] == MIX
+        seen = set()
+        for photo_id in j["photo_ids"]:
+            pid = ((photos.get(photo_id) or {}).get("product") or j["product"]) if mixed else j["product"]
+            row = per_product.setdefault(pid, {"product": pid, "label": products.get(pid, {}).get("label", pid),
+                                               "price": _price(cfg, pid), "pieces": 0, "sheets": 0, "amount": 0.0})
+            if pid not in seen:
+                row["sheets"] += 1
+                seen.add(pid)
+            row["pieces"] += 1
+            row["amount"] += row["price"]
         per_printer[j.get("printer") or "Default printer"] = per_printer.get(j.get("printer") or "Default printer", 0) + 1
         for photo_id in j["photo_ids"]:
             src = (photos.get(photo_id) or {}).get("source") or "unknown"

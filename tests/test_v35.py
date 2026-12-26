@@ -84,7 +84,7 @@ def test_animations_respect_reduced_motion_and_use_the_gpu():
         assert not re.search(r"\b(width|height|top|left|margin)\s*:", kf), kf
     # every element id the scripts look up exists in the page
     html = (WEB / "dashboard.html").read_text(encoding="utf-8")
-    dash = (WEB / "dashboard.js").read_text(encoding="utf-8")
+    dash = (WEB / "dashboard.js").read_text(encoding="utf-8") + (WEB / "studio.js").read_text(encoding="utf-8")
     ids = set(re.findall(r'\$\("#([\w-]+)"\)', dash))
     made = set(re.findall(r'\.id = "([\w-]+)"', dash)) | set(re.findall(r'id="([\w-]+)"', dash))  # created by the script
     missing = {i for i in ids if f'id="{i}"' not in html and i not in made}
