@@ -136,9 +136,11 @@ The dashboard has a menu on the left in three groups:
 | | **Phones & cameras** | The **stall Wi-Fi** (name and password for the "join Wi-Fi" QR codes, set here only), QR codes for staff phones, connected devices, the Canon FTP details and **camera logins**, and the USB hot folder. |
 | | **Customers** | The customer QR page on your Wi-Fi and the link that works on mobile data, with the poster. |
 | **Manage** | **Events** | Start a new event (photos, sheets and sales start from zero) or open an earlier one to reprint. |
-| | **Settings** | Event details, default photo look, phone uploads, PIN, light/dark theme, sounds, **Updates**. |
+| | **Settings** | Event details, default photo look, phone uploads, PIN, appearance (light, dark or automatic) and accent colour, sounds, **Updates**. |
 
-The dashboard moves smoothly: the menu and tabs have a sliding highlight, new photos spring in, a photo flies onto the sheet when you press **Print**, and a sheet flies to the printer when you print it. Numbers count up, cards tilt a little under the mouse and windows spring open. If Windows is set to show fewer animations (Settings → Accessibility → Visual effects → *Animation effects* off), Dear Moments turns them off too.
+The dashboard looks and moves like a Mac app: a quiet light-grey sidebar, a toolbar that turns to frosted glass when you scroll, Mac-style buttons, switches and segmented controls, notifications that slide in at the top right, and windows that zoom open from the spot you clicked (close them with the red button at the top left, or **Esc**). Pick your **accent colour** (Dear Moments coral, blue, purple, pink, orange, green, teal or graphite) and **Light**, **Dark** or **Automatic** (follows Windows) under **Settings → Security & appearance**.
+
+It also moves smoothly: the menu and tabs have a sliding highlight, new photos spring in, a photo flies onto the sheet when you press **Print**, and a sheet flies to the printer when you print it. Numbers count up, cards tilt a little under the mouse and windows spring open. If Windows is set to show fewer animations (Settings → Accessibility → Visual effects → *Animation effects* off), Dear Moments turns them off too.
 
 Top bar: event name, **Auto print / Approve first**, the product **new photos** are made as, printer status (click a printer to pause or resume it), **Print all sheets** and **Pause**.
 
@@ -263,6 +265,8 @@ Code layout: `stallsync/layout.py` (sheet presets and auto arrange), `imaging.py
 `server.py` (API and WebSocket), `updater.py`, `main.py` (tray app), `web/` (dashboard and phone page).
 
 ## Version history
+
+- **3.6:** Apple-style look: calm greys, a clean sidebar with the selected page in your accent colour, a frosted-glass toolbar, Mac-style buttons, switches and segmented controls, notification banners at the top right, windows that zoom open from where you click with red/yellow/green window buttons, pages that slide in from the direction you are going, and a soft app-opening animation; choose an **accent colour** and **Automatic** light/dark (follows Windows); a clear bundled font (Inter, works offline); fixed the totals and printer cards replaying their entrance animation on every update.
 
 - **3.5:** smooth, springy animations across the whole dashboard (sliding menu and tab highlight, photos spring in, a photo flies onto the sheet and a sheet flies to the printer, numbers count up, cards tilt and light up under the mouse, windows and messages spring in and out, a short logo intro); clearer menu in three groups (Studio, Set up, Manage) with simple page names: **Sizes & sheets**, **Printing** and a new **Customers** page; the stall Wi-Fi is set in one place (Phones & cameras); faster loading (compressed files kept by the browser, 5× smaller logos, also on the customer page over mobile data) and a faster photo list with hundreds of photos.
 

@@ -44,24 +44,46 @@ const M = (() => {
     }
   }
 
-  /* ---------- ripple from the pointer on buttons ---------- */
-  const RIPPLE = "button.primary, button.soft, button.danger, a.btn, #nav a, .tabs button, .seg button";
-  document.addEventListener("pointerdown", (e) => {
-    if (calm() || e.button !== 0) return;
-    const b = e.target.closest(RIPPLE);
-    if (!b || b.disabled || b.classList.contains("disabled")) return;
-    const r = b.getBoundingClientRect();
-    const size = Math.max(r.width, r.height) * 2.2;
-    const dot = document.createElement("span");
-    dot.className = "ripple";
-    dot.style.cssText = `width:${size}px;height:${size}px;left:${e.clientX - r.left - size / 2}px;top:${e.clientY - r.top - size / 2}px`;
-    b.classList.add("rp");
-    b.appendChild(dot);
-    dot.addEventListener("animationend", () => dot.remove(), { once: true });
-  }, { passive: true });
+  /* ---------- windows zoom open from the point you clicked (like macOS) ---------- */
+  let px = innerWidth / 2, py = innerHeight / 2;
+  document.addEventListener("pointerdown", (e) => { px = e.clientX; py = e.clientY; }, { passive: true, capture: true });
+  function windows() {
+    for (const m of document.querySelectorAll(".modal")) {
+      const d = m.querySelector(".dialog");
+      if (!d || d._win) continue;
+      d._win = true;
+      new MutationObserver(() => {
+        const open = m.classList.contains("open");
+        if (open === m._wasOpen) return;
+        m._wasOpen = open;
+        if (!open) return;
+        // the dialog's own box (offsets ignore its transform): the zoom starts at the click
+        d.style.setProperty("--ox", `${Math.round(px - d.offsetLeft)}px`);
+        d.style.setProperty("--oy", `${Math.round(py - d.offsetTop)}px`);
+      }).observe(m, { attributes: true, attributeFilter: ["class"] });
+      // window buttons: the red one closes
+      const head = d.querySelector("header"), x = head?.querySelector("[data-close]");
+      if (head && x && !head.querySelector(".lights")) {
+        const l = document.createElement("span");
+        l.className = "lights";
+        l.innerHTML = '<i class="r" title="Close (Esc)">×</i><i class="y"></i><i class="g"></i>';
+        l.firstChild.addEventListener("click", () => x.click());
+        head.prepend(l);
+      }
+    }
+  }
+
+  /* ---------- toolbar turns to frosted glass once the page scrolls ---------- */
+  let scrollQ = false;
+  function toolbar() {
+    scrollQ = false;
+    document.querySelector(".topbar")?.classList.toggle("scrolled", scrollY > 6);
+  }
+  addEventListener("scroll", () => { if (!scrollQ) { scrollQ = true; raf(toolbar); } }, { passive: true });
 
   /* ---------- 3D tilt and light that follow the mouse ---------- */
-  const TILT = { ".card": 5, ".dz-card": 6, ".kpi": 4, ".hero-card": 3, ".qr": 6, ".pitem": 2, ".event-card": 3, ".printer-card": 3 };
+  // a gentle, tvOS-like lift: only photos and designs
+  const TILT = { ".card": 2.5, ".dz-card": 3 };
   const tiltSel = Object.keys(TILT).join(",");
   let tiltEl = null, tx = 0, ty = 0, tiltQueued = false;
   function tiltFrame() {
@@ -207,6 +229,7 @@ const M = (() => {
   setTimeout(ready, 2500);  // never keep anyone waiting for it
 
   document.addEventListener("DOMContentLoaded", () => {
+    windows(); toolbar();
     glideAll();
     // new segmented controls and tabs appear when pages render
     let q = false;

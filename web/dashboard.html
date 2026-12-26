@@ -9,7 +9,9 @@
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/motion.js" defer></script>
 <script src="/static/dashboard.js" defer></script>
-<script>document.documentElement.dataset.theme = localStorage.getItem("ss-theme") || "light";</script>
+<script>(function () { var d = document.documentElement, t = localStorage.getItem("ss-theme") || "light", a = localStorage.getItem("ss-accent");
+  if (t === "auto") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  d.dataset.theme = t; if (a && a !== "coral") d.dataset.accent = a; })();</script>
 </head>
 <body>
 <div class="splash" id="splash" aria-hidden="true"><div class="splash-mark"><img src="/static/brand/mark.webp" alt=""><i></i><i></i></div></div>
@@ -461,8 +463,13 @@
         <h2><i class="ic c5"></i>Security &amp; appearance</h2>
         <label class="field"><span>Dashboard PIN (empty = no PIN; phones never need it)</span><input id="s_pin" inputmode="numeric" maxlength="12"></label>
         <div class="field-row">
-          <label class="field"><span>Theme</span><select id="s_theme"><option value="light">Light</option><option value="dark">Dark</option></select></label>
+          <label class="field"><span>Appearance</span><select id="s_theme"><option value="light">Light</option><option value="dark">Dark</option><option value="auto">Automatic (same as Windows)</option></select></label>
         </div>
+        <div class="field"><span>Accent colour</span><div class="accent-row" id="s_accent">
+          <button data-accent="coral" style="--c:#f25a4c" title="Dear Moments coral"></button><button data-accent="blue" style="--c:#007aff" title="Blue"></button>
+          <button data-accent="purple" style="--c:#9b51e0" title="Purple"></button><button data-accent="pink" style="--c:#ff2d78" title="Pink"></button>
+          <button data-accent="orange" style="--c:#ff8a00" title="Orange"></button><button data-accent="green" style="--c:#28b463" title="Green"></button>
+          <button data-accent="teal" style="--c:#0fa3a3" title="Teal"></button><button data-accent="graphite" style="--c:#7c7c82" title="Graphite"></button></div></div>
         <div class="checks"><label><input type="checkbox" id="s_sound"> Sounds for new photos and problems</label></div>
       </div>
       <div class="panel update-card" id="updatesCard">

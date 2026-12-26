@@ -100,12 +100,28 @@ function checkBuild(st) {
 }
 
 /* ---------- theme & navigation ---------- */
-function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.setItem("ss-theme", t); if (S.page === "sales") renderSalesPage(); }
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+function setTheme(t) {
+  localStorage.setItem("ss-theme", t);
+  document.documentElement.dataset.theme = t === "auto" ? (darkQuery.matches ? "dark" : "light") : t;
+  if (S.page === "sales") renderSalesPage();
+}
+darkQuery.addEventListener("change", () => { if (localStorage.getItem("ss-theme") === "auto") setTheme("auto"); });
+function setAccent(a) {
+  a = a || "coral";
+  localStorage.setItem("ss-accent", a);
+  if (a === "coral") delete document.documentElement.dataset.accent; else document.documentElement.dataset.accent = a;
+  $$("#s_accent button").forEach((b) => b.classList.toggle("on", b.dataset.accent === a));
+  if (S.page === "sales") renderSalesPage();
+}
 $("#themeBtn").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+$("#s_accent").onclick = (e) => { const b = e.target.closest("[data-accent]"); if (b) setAccent(b.dataset.accent); };
 
 function go(page, anchor) {
   if (S.page === "products" && page !== "products" && E.dirty && !confirm("You have unsaved product changes. Leave without saving?")) return;
   if (!document.getElementById("page-" + page)) page = "live";
+  const order = $$("#nav a").map((a) => a.dataset.page);
+  document.querySelector("main").dataset.dir = order.indexOf(page) >= order.indexOf(S.page) ? "down" : "up";
   S.page = page;
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
   $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + page));
@@ -1142,7 +1158,8 @@ async function openSettings() {
   $("#s_look").innerHTML = lookText(c.adjust).map((t) => `<span>${esc(t)}</span>`).join("");
   set("s_upload_on", c.sources.upload.enabled); set("s_maxside", [0, 2400, 3000, 4000].includes(+c.sources.upload.max_side) ? String(+c.sources.upload.max_side || 0) : "0");
 
-  set("s_pin", c.server.dashboard_pin); set("s_theme", document.documentElement.dataset.theme); set("s_sound", c.ui?.sound !== false);
+  set("s_pin", c.server.dashboard_pin); set("s_theme", localStorage.getItem("ss-theme") || document.documentElement.dataset.theme);
+  setAccent(localStorage.getItem("ss-accent") || c.ui?.accent); set("s_sound", c.ui?.sound !== false);
   set("s_auto_update", c.update?.auto_check !== false);
   $("#dataDir").textContent = S.state?.data_dir || "";
   $("#s_error").textContent = "";
@@ -1157,7 +1174,7 @@ $("#s_save").onclick = async () => {
     report: { currency: v("s_currency").trim() },
     sources: { upload: { enabled: c("s_upload_on"), max_side: parseInt(v("s_maxside")) || 0 } },
     server: { dashboard_pin: v("s_pin").trim() },
-    ui: { theme: v("s_theme"), sound: c("s_sound") },
+    ui: { theme: v("s_theme"), sound: c("s_sound"), accent: localStorage.getItem("ss-accent") || "coral" },
     update: { auto_check: c("s_auto_update") },
   };
   try { S.settings = await api("/api/settings", { json: changes }); $("#s_error").textContent = ""; await refreshState(); toast("Settings saved", "info"); }
@@ -1765,6 +1782,7 @@ function connect() {
     try {
       S.settings = await api("/api/settings");
       const theme = S.settings.config.ui?.theme; if (theme && !localStorage.getItem("ss-theme")) setTheme(theme);
+      const accent = S.settings.config.ui?.accent; if (accent && !localStorage.getItem("ss-accent")) setAccent(accent);
       await refreshState(true);
       const first = !S.started; S.started = true;
       if (first) { go((location.hash || "#live").slice(1).replace(/[^a-z]/g, "") || "live"); requestAnimationFrame(() => M.ready()); }

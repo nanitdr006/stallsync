@@ -84,7 +84,7 @@ DEFAULTS: dict = {
     },
     "report": {"currency": "₹"},
     "update": {"repo": "nanitdr006/stallsync", "auto_check": True},
-    "ui": {"theme": "light", "sound": True},
+    "ui": {"theme": "light", "sound": True, "accent": "coral"},
     "sources": {
         "hot_folders": ["hotfolder"],
         "recursive": True,
