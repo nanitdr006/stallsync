@@ -147,6 +147,14 @@ function productAspect(p) {
   return Math.max(0.1, p.size_in[0] - 2 * b) / Math.max(0.1, p.size_in[1] - 2 * b);
 }
 const shortSize = (prod) => (prod?.size_in ? prod.size_in.map((v) => fmtIn(v)).join("×") : "");
+// a size as the operator works in it (Sizes & sheets: in, cm or mm), for the sheet tabs
+function tabSize(prod) {
+  if (!prod?.size_in) return "";
+  const u = localStorage.getItem("ss-unit") || "in";
+  if (u === "cm") return prod.size_in.map((v) => +(v * 2.54).toFixed(1)).join("×") + " cm";
+  if (u === "mm") return prod.size_in.map((v) => Math.round(v * 25.4)).join("×") + " mm";
+  return shortSize(prod);
+}
 function productSelect(p) {
   const prods = products();
   if (Object.keys(prods).length < 2) return "";
@@ -338,13 +346,17 @@ const MIX = "_mix";
 const queueKey = (pid) => (sheetProducts()[pid]?.mix && sheetProducts()[MIX] ? MIX : pid);
 function currentSheetProduct() {
   const prods = sheetProducts();
-  if (S.sheetProd && prods[S.sheetProd] && !(prods[S.sheetProd].mix && prods[MIX])) return S.sheetProd;
+  if (S.sheetProd && prods[S.sheetProd]) return queueKey(S.sheetProd);
   const fullest = [...(S.queue?.buckets || [])].sort((a, b) => b.pending - a.pending)[0];
   return queueKey(fullest?.product || S.state?.active_product || Object.keys(prods)[0]);
 }
 // show the sheets of the size the operator just added to
-function followProduct(pid) { const k = pid && queueKey(pid); if (k && sheetProducts()[k]) { S.sheetProd = k; renderSheet(); } }
-const sheetName = (prod) => prod.mixed ? `Mixed sizes · ${prod.sheet || "sheet"}` : `${shortSize(prod)} in · ${prod.sheet || "sheet"}`;
+function followProduct(pid) { const k = pid && queueKey(pid); if (k && sheetProducts()[k]) { S.sheetProd = sheetProducts()[pid] ? pid : k; renderSheet(); } }
+const sheetName = (prod) => {
+  if (!prod.mixed) return `${shortSize(prod)} in · ${prod.sheet || "sheet"}`;
+  const on = Object.values(sheetProducts()).filter((v) => v.mix && !v.mixed).map((v) => tabSize(v));
+  return `Mixed sheet · ${prod.sheet || "sheet"}${on.length ? " · " + on.join(", ") : ""}`;
+};
 function sheetState(pid) {
   const prod = sheetProducts()[pid];
   const b = bucketOf(pid);
@@ -386,11 +398,22 @@ function renderSheet() {
   const q = S.queue, prods = sheetProducts();
   if (!q || !Object.keys(prods).length) return;
   const pid = currentSheetProduct(); if (!prods[pid]) return;
-  // one tab per sheet: each size, and the mixed sheet in place of the sizes that share it
-  const tabs = Object.entries(prods).filter(([, v]) => !(v.mix && prods[MIX])).map(([k, v]) => {
-    const n = bucketOf(k)?.pending || 0;
-    const name = v.mixed ? "Mixed" : shortSize(v);
-    return `<button data-prod="${esc(k)}" class="${k === pid ? "on" : ""} ${n ? "has" : ""}" title="${esc(v.label)}">${esc(name)} <small>${esc(v.sheet || "")}</small>${n ? `<span class="n">${n}</span>` : ""}</button>`;
+  // one tab per size, always. A size printed on the mixed sheet opens that shared sheet
+  // (its tab says "mixed"); two sizes with the same measurements also show their names.
+  const mixB = bucketOf(MIX);
+  const onMix = (k) => { let n = 0; for (const sh of mixB?.plan || []) for (const id of sh.ids) if (S.photos.get(id)?.product === k) n++; return n; };
+  const sizes = Object.entries(prods).filter(([, v]) => !v.mixed);
+  const label = (k, v) => tabSize(v) + "|" + (v.mix && prods[MIX] ? "mixed" : v.sheet || "");
+  const twice = new Set(sizes.map(([k, v]) => label(k, v)).filter((x, i, a) => a.indexOf(x) !== i));
+  const want = S.sheetProd && prods[S.sheetProd] && !prods[S.sheetProd].mixed ? S.sheetProd : null;
+  let onDone = false;
+  const tabs = sizes.map(([k, v]) => {
+    const mixed = v.mix && prods[MIX];
+    const n = mixed ? onMix(k) : bucketOf(k)?.pending || 0;
+    const on = !onDone && (want ? k === want : queueKey(k) === pid);
+    if (on) onDone = true;
+    const name = (v.label || k).replace(/\s*\(.*\)\s*$/, "");
+    return `<button data-prod="${esc(k)}" class="${on ? "on" : ""} ${n ? "has" : ""}${mixed ? " mixtab" : ""}" title="${esc(v.label)}${mixed ? " · prints on the mixed sheet with other sizes" : ""}">${esc(tabSize(v))}${twice.has(label(k, v)) || (v.frame_in || []).some((x) => x > 0) ? ` <em>${esc(name.length > 16 ? name.slice(0, 15) + "…" : name)}</em>` : ""} <small>${mixed ? "mixed" : esc(v.sheet || "")}</small>${n ? `<span class="n">${n}</span>` : ""}</button>`;
   }).join("");
   if ($("#sheetTabs").dataset.html !== tabs) { $("#sheetTabs").innerHTML = tabs; $("#sheetTabs").dataset.html = tabs; }
   const key = sheetState(pid);
@@ -1130,7 +1153,26 @@ function borderSVG(x, y, pw, ph, cb, turned, unit) {
   return (sides[0] ? ln(x0 - w / 2, y0, x1 + w / 2, y0) : "") + (sides[2] ? ln(x0 - w / 2, y1, x1 + w / 2, y1) : "")
     + (sides[3] ? ln(x0, y0 - w / 2, x0, y1 + w / 2) : "") + (sides[1] ? ln(x1, y0 - w / 2, x1, y1 + w / 2) : "");
 }
-function sheetSVG(lay, { mini = false, win = null, part = null, border = null, turned = false } = {}) {
+// the cutting marks of a sheet preview, drawn as they print (edge, corners, outline, dashed)
+function cutSVG(list, pw, ph, style, W) {
+  if (!style || style === "none" || !list.length) return "";
+  const sw = W / 450, c = "#9a9aa3";
+  if (style === "edge") {
+    const xs = [...new Set(list.flatMap(([x]) => [x, x + pw]))], ys = [...new Set(list.flatMap(([, y]) => [y, y + ph]))];
+    const t = Math.min(...list.map(([, y]) => y)), b = Math.max(...list.map(([, y]) => y + ph));
+    const l = Math.min(...list.map(([x]) => x)), r = Math.max(...list.map(([x]) => x + pw)), k = 0.1;
+    return xs.map((x) => `<line x1="${x}" y1="${Math.max(0, t - k)}" x2="${x}" y2="${t - 0.02}" stroke="${c}" stroke-width="${sw}"/><line x1="${x}" y1="${b + 0.02}" x2="${x}" y2="${b + k}" stroke="${c}" stroke-width="${sw}"/>`).join("")
+      + ys.map((y) => `<line x1="${Math.max(0, l - k)}" y1="${y}" x2="${l - 0.02}" y2="${y}" stroke="${c}" stroke-width="${sw}"/><line x1="${r + 0.02}" y1="${y}" x2="${r + k}" y2="${y}" stroke="${c}" stroke-width="${sw}"/>`).join("");
+  }
+  if (style === "corners") {
+    const a = 0.1, o = 0.012;
+    return list.map(([x, y]) => [[x, y, -1, -1], [x + pw, y, 1, -1], [x, y + ph, -1, 1], [x + pw, y + ph, 1, 1]].map(([cx, cy, sx, sy]) =>
+      `<path d="M${cx + sx * o} ${cy}h${sx * a}M${cx} ${cy + sy * o}v${sy * a}" stroke="${c}" stroke-width="${sw * 1.3}" fill="none"/>`).join("")).join("");
+  }
+  const dash = style === "dashed" ? `stroke-dasharray="${W / 200} ${W / 200}"` : "";
+  return list.map(([x, y]) => `<rect x="${x}" y="${y}" width="${pw}" height="${ph}" fill="none" stroke="${c}" stroke-width="${sw}" ${dash}/>`).join("");
+}
+function sheetSVG(lay, { mini = false, win = null, part = null, border = null, turned = false, cut = "" } = {}) {
   if (!lay) return "";
   const [W, H] = lay.sheet_in; const [pw, ph] = lay.piece_in;
   const pad = mini ? 0.2 : Math.max(W, H) * 0.04;
@@ -1142,7 +1184,8 @@ function sheetSVG(lay, { mini = false, win = null, part = null, border = null, t
     return `<rect x="${x}" y="${y}" width="${pw}" height="${ph}" rx="${r}" fill="#fff" stroke="#c9cbd6" stroke-width="${W / 500}" opacity="${faint ? 0.5 : 1}"/>
       <rect x="${x + wv[0] * pw}" y="${y + wv[1] * ph}" width="${wv[2] * pw}" height="${wv[3] * ph}" fill="url(#pg)" opacity="${op}"/>`;
   };
-  const bl = (list) => (border && border.enabled ? list.map(([x, y]) => borderSVG(x, y, pw, ph, border, turned, W / 900)).join("") : "");
+  const bl = (list) => (border && border.enabled ? list.map(([x, y]) => borderSVG(x, y, pw, ph, border, turned, W / 900)).join("")
+    : "") + (mini || (border && border.enabled && !border.keep_marks) ? "" : cutSVG(list, pw, ph, cut, W));
   const cells = part
     ? lay.cells.map(([x, y]) => `<rect x="${x}" y="${y}" width="${pw}" height="${ph}" fill="none" stroke="#c9cbd6" stroke-width="${W / 500}" stroke-dasharray="${W / 120} ${W / 160}"/>`).join("")
       + part.cells.map(([x, y], i) => piece(x, y, i)).join("") + bl(part.cells)
@@ -1187,7 +1230,7 @@ async function renderProductList() {
   const items = Object.entries(prods).map(([k, v]) => {
     const lay = E.layouts[k]?.lay;
     return `<div class="pitem ${k === E.pid && !E.isNew ? "sel" : ""}" data-pid="${esc(k)}">${sheetSVG(lay, { mini: true })}
-      <div class="t"><b>${esc(v.label || k)}</b><span>${esc(sizeText(v.size_in))} · ${lay?.count ?? "?"} on ${esc(v.sheet.preset === "Custom" ? sizeText(v.sheet.size_in) : v.sheet.preset)}</span>
+      <div class="t"><b>${esc(v.label || k)}</b><span>${esc(sizeText(v.size_in))} · ${v.mix ? "on the mixed sheet" : `${lay?.count ?? "?"} on ${esc(v.sheet.preset === "Custom" ? sizeText(v.sheet.size_in) : v.sheet.preset)}`}</span>
       <div class="muted small">${v.price ? esc(money(v.price)) + " each" : "no price"}</div></div>${k === active ? '<span class="tag">in use</span>' : ""}</div>`;
   });
   if (E.isNew) items.push(`<div class="pitem sel"><div class="t"><b>${esc(E.p.label || "New size")}</b><span>not saved yet</span></div></div>`);
@@ -1230,6 +1273,7 @@ function renderEditor(keepDirty = false) {
   const cb = { enabled: false, sides: [true, true, true, true], offset_in: [0, 0, 0, 0], width_mm: 0.25, color: "#7a7a7a", style: "solid", ...(p.cut_border || {}) };
   set("p_bl_on", cb.enabled); set("p_bl_w", cb.width_mm); set("p_bl_s", cb.style || "solid"); set("p_bl_c", cb.color || "#7a7a7a");
   ["t", "r", "b", "l"].forEach((k, i) => { set("p_bl_" + k, cb.sides[i] !== false); set("p_bo_" + k, toU(+cb.offset_in[i] || 0)); });
+  set("p_bl_marks", cb.keep_marks);
   const fr = p.frame_in || [0, 0, 0, 0];
   set("p_ft", toU(fr[0])); set("p_fr", toU(fr[1])); set("p_fb", toU(fr[2])); set("p_fl", toU(fr[3]));
   set("p_crop", p.crop); set("p_border", toU(p.border_in || 0)); set("p_dpi", p.dpi); set("p_match", p.match_orientation);
@@ -1245,7 +1289,16 @@ function formVisibility() {
   $("#manualRow").hidden = $("#p_layout").value !== "manual";
   $("#textRow").hidden = !$("#p_text_on").checked;
   $("#blRow").hidden = !$("#p_bl_on").checked;
+  // where this size's cutting marks really come from
+  const mix = $("#p_mix").checked, blOff = $("#p_bl_on").checked && !$("#p_bl_marks").checked;
+  $("#p_cutstyle").disabled = mix || blOff;
+  $("#p_cutnote").innerHTML = blOff ? "Off: the <b>border line</b> below is where you cut. Tick <i>Also print the cutting marks</i> to have both."
+    : mix ? `This size prints on the <b>mixed sheet</b>, so its marks come from the mixed sheet (now: <b>${esc(CUT_TXT[mixedCut() || "none"])}</b>). <a href="#" id="p_cutmix">Change them</a>`
+    : "";
+  $("#p_mixnote").hidden = !mix;
 }
+const CUT_TXT = { none: "none", edge: "marks in the sheet margin", corners: "marks at every corner", outline: "thin line round each piece", dashed: "dashed line round each piece" };
+const mixedCut = () => { const m = S.settings?.config?.mixed_sheet || {}; return m.cut_marks === false ? "" : m.cut_style || "corners"; };
 function readForm() {
   const p = E.p; const v = (id) => $("#" + id).value; const c = (id) => $("#" + id).checked;
   p.label = v("p_label").trim(); p.price = parseFloat(v("p_price")) || 0;
@@ -1261,7 +1314,8 @@ function readForm() {
   p.frame_in = ["p_ft", "p_fr", "p_fb", "p_fl"].map((id) => +Math.max(0, fromU(v(id))).toFixed(4));
   p.cut_border = { enabled: c("p_bl_on"), sides: ["t", "r", "b", "l"].map((k) => c("p_bl_" + k)),
     offset_in: ["t", "r", "b", "l"].map((k) => +fromU(v("p_bo_" + k)).toFixed(4)),
-    width_mm: Math.max(0.05, Math.min(3, parseFloat(v("p_bl_w")) || 0.25)), color: v("p_bl_c") || "#7a7a7a", style: v("p_bl_s") || "solid" };
+    width_mm: Math.max(0.05, Math.min(3, parseFloat(v("p_bl_w")) || 0.25)), color: v("p_bl_c") || "#7a7a7a", style: v("p_bl_s") || "solid",
+    keep_marks: c("p_bl_marks") };
   p.mix = c("p_mix");
   p.crop = v("p_crop"); p.border_in = +fromU(v("p_border")).toFixed(4); p.dpi = parseInt(v("p_dpi")) || 300; p.match_orientation = c("p_match");
   p.template = v("p_template");
@@ -1294,7 +1348,7 @@ async function preview() {
     const lay = r.layout;
     E.last = r;
     const part = E.pv === "part" && r.example ? r.example : null;
-    $("#sheetSvg").outerHTML = sheetSVG(lay || { sheet_in: E.p.sheet.size_in, piece_in: [0, 0], cells: [] }, { win: r.window, part, border: E.p.cut_border, turned: lay?.rotated && E.p.size_in[0] !== E.p.size_in[1] }).replace("<svg", '<svg id="sheetSvg"');
+    $("#sheetSvg").outerHTML = sheetSVG(lay || { sheet_in: E.p.sheet.size_in, piece_in: [0, 0], cells: [] }, { win: r.window, part, border: E.p.cut_border, turned: lay?.rotated && E.p.size_in[0] !== E.p.size_in[1], cut: E.p.mix ? mixedCut() : E.p.sheet.cut_marks ? E.p.sheet.cut_style || "edge" : "" }).replace("<svg", '<svg id="sheetSvg"');
     $("#pieceSvg").outerHTML = pieceSVG(E.p, r.window);
     const [wx, wy, ww, wh] = r.window || [0, 0, 1, 1];
     $("#pieceTxt").textContent = `Photo ${toU(ww * E.p.size_in[0])} × ${toU(wh * E.p.size_in[1])} ${E.unit}`;
@@ -2126,6 +2180,7 @@ function mxPreview(delay = 150) {
   }, delay);
 }
 $("#mixedBtn").onclick = () => openMixed().catch((err) => toast(err.message));
+$("#editor").addEventListener("click", (e) => { if (e.target.id === "p_cutmix") { e.preventDefault(); openMixed().catch((err) => toast(err.message)); } });
 $("#mixedModal").addEventListener("input", (e) => {
   if (e.target.id === "mx_preset") $("#mxCustomRow").hidden = e.target.value !== "Custom";
   mxPreview();

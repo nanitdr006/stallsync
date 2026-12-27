@@ -574,6 +574,11 @@ def draw_cut_lines(sheet: Image.Image, boxes: list[tuple[int, int, int, int]], s
             d.rectangle([a, b, c, e], outline=(170, 170, 170), width=thin)
 
 
+def marks_off(spec: dict | None) -> bool:
+    """A piece whose border line is on gets no other cutting marks, unless "keep_marks" is ticked."""
+    return border_active(spec) and not (spec or {}).get("keep_marks")
+
+
 def border_active(spec: dict | None) -> bool:
     return bool(spec and spec.get("enabled") and any((spec.get("sides") or [True] * 4)[:4]))
 
@@ -682,7 +687,7 @@ def compose_sheet(pieces: list[Path | None], product: dict, label: str = "", gap
         draw_gap_logos(sheet, filled if len(filled) > 1 else cells, cw, ch, gap_logo["image"],
                        gap_logo.get("size", 0.8), bool(gap_logo.get("margins")), px(0.12))
     boxes = [(x, y, x + cw, y + ch) for x, y in cells]
-    cut = cut_style(product["sheet"])
+    cut = "" if marks_off(product.get("cut_border")) else cut_style(product["sheet"])
     draw_cut_lines(sheet, boxes, cut, dpi)
     if border_active(product.get("cut_border")):
         pw_in, ph_in = (float(v) for v in product["size_in"])
@@ -711,7 +716,9 @@ def compose_mixed(items: list[tuple[Path | None, list[float]]], spec: dict, dpi:
     if not boxes:
         return sheet
     cut = cut_style(spec)
-    draw_cut_lines(sheet, boxes, cut, dpi)
+    # pieces with their own border line need no marks: the line is where to cut
+    marked = [b for i, b in enumerate(boxes) if not (borders and i < len(borders) and marks_off(borders[i][0]))]
+    draw_cut_lines(sheet, marked, cut if marked else "", dpi)
     if borders and any(border_active(b[0]) for b in borders):
         draw_border_lines(sheet, boxes, [b[0] for b in borders], dpi, [b[1] for b in borders])
     if label and spec.get("label"):

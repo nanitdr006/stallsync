@@ -286,7 +286,8 @@
                 <div class="seg small" id="p_align"><button data-al="top">Top</button><button data-al="middle">Middle</button><button data-al="bottom">Bottom</button></div></label>
               <label class="field"><span>Cutting lines</span><select id="p_cutstyle">
                 <option value="none">None</option><option value="edge">Marks in the sheet margin</option><option value="corners">Marks at every corner</option>
-                <option value="outline">Thin line round each piece</option><option value="dashed">Dashed line round each piece</option></select></label>
+                <option value="outline">Thin line round each piece</option><option value="dashed">Dashed line round each piece</option></select>
+                <small class="muted" id="p_cutnote"></small></label>
             </div>
             <h3>Border line to cut on <span class="muted small">(a line round every photo)</span></h3>
             <div class="checks"><label><input type="checkbox" id="p_bl_on"> Print a border line round each piece</label></div>
@@ -304,11 +305,13 @@
                 <label class="field"><span>Colour</span><input id="p_bl_c" type="color"></label>
                 <label class="field"><span>&nbsp;</span><button class="soft" id="p_bl_same" type="button" title="Use the top distance on all four sides">Same on all sides</button></label>
               </div>
+              <div class="checks"><label><input type="checkbox" id="p_bl_marks"> Also print the cutting marks (corner marks or lines) with the border line</label></div>
             </div>
             <div class="checks">
               <label><input type="checkbox" id="p_rotate"> Turn pieces if more fit</label>
               <label><input type="checkbox" id="p_sheetlabel"> Small sheet number at the bottom</label>
               <label title="Pieces of this size share the mixed sheet with other sizes marked like this"><input type="checkbox" id="p_mix"> Print on the <b>mixed sheet</b> with other sizes</label>
+              <p class="muted small" id="p_mixnote" hidden>Photos of this size share one sheet with the other sizes marked like this. In Live photos they are still under this size's own tab (it says <i>mixed</i>). Untick to give this size sheets of its own, laid out as in the preview.</p>
             </div>
             <details class="adv">
               <summary>Photo options</summary>

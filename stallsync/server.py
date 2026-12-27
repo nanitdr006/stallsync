@@ -226,7 +226,7 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
                       "slots": lay["count"], "sheet": v["sheet"].get("preset"), "sheet_in": lay["sheet_in"],
                       "piece_in": lay["piece_in"], "cells": lay["cells"], "design": v.get("design") or "",
                       "photo_aspect": piece_photo_aspect(k, v), "mix": bool(v.get("mix")),
-                      "align": v["sheet"].get("align", "top")}
+                      "align": v["sheet"].get("align", "top"), "frame_in": v.get("frame_in") or [0, 0, 0, 0]}
         if any(v.get("mix") for v in cfg.get("products").values()):
             spec = cfg.get("mixed_sheet") or {}
             out[MIX] = {"label": MIXED_LABEL, "size_in": None, "price": 0, "slots": None, "mixed": True,

@@ -283,3 +283,39 @@ def test_tour_and_new_controls_are_on_the_page():
     js = (WEB / "dashboard.js").read_text(encoding="utf-8")
     assert "Place</span>" not in js  # the Top / Middle / Bottom buttons on sheet cards became arrows
     assert 'data-move="left"' in js and "/api/sheet/move" in js and "reprint" in js
+
+
+# ---- 3.8.1: the border line replaces the cutting marks; every size has its own tab ----------
+def _grey_near_corner(sheet, box, dpi):
+    """Any corner mark just outside the top-left corner of a piece?"""
+    x, y = round(box[0] * dpi), round(box[1] * dpi)
+    return any(sheet.getpixel((x - d, y - 1))[0] < 200 for d in range(3, 25)) or \
+        any(sheet.getpixel((x - 1, y - d))[0] < 200 for d in range(3, 25))
+
+
+def test_border_line_turns_off_corner_marks_unless_kept(tmp_path):
+    piece = tmp_path / "p.jpg"
+    Image.new("RGB", (300, 300), (20, 120, 200)).save(piece)
+    base = {"size_in": [2, 2], "dpi": 100,
+            "sheet": {"preset": "A6", "margin_in": 0.3, "gap_in": 0.5, "cut_marks": True, "cut_style": "corners"}}
+    marks = normalize_product(base)
+    _, boxes = imaging.piece_boxes(marks, 1)
+    assert _grey_near_corner(imaging.compose_sheet([piece], marks), boxes[0], 100)
+    lined = normalize_product({**base, "cut_border": {"enabled": True, "offset_in": [0.2, 0.2, 0.2, 0.2], "color": "#ff0000"}})
+    assert not _grey_near_corner(imaging.compose_sheet([piece], lined), boxes[0], 100)
+    both = normalize_product({**base, "cut_border": {"enabled": True, "offset_in": [0.2] * 4, "color": "#ff0000", "keep_marks": True}})
+    assert _grey_near_corner(imaging.compose_sheet([piece], both), boxes[0], 100)
+    # mixed sheet: only the piece with a border line loses its marks
+    spec = {"preset": "A6", "margin_in": 0.3, "gap_in": 0.5, "cut_marks": True, "cut_style": "corners", "label": False}
+    b1, b2 = [0.5, 0.5, 1.5, 1.5], [2.3, 0.5, 1.5, 1.5]
+    sheet = imaging.compose_mixed([(piece, b1), (piece, b2)], spec, 100,
+                                  borders=[(lined["cut_border"], False), (marks["cut_border"], False)])
+    assert not _grey_near_corner(sheet, b1, 100) and _grey_near_corner(sheet, b2, 100)
+
+
+def test_size_page_explains_where_marks_come_from():
+    html = (WEB / "dashboard.html").read_text(encoding="utf-8")
+    js = (WEB / "dashboard.js").read_text(encoding="utf-8")
+    for needle in ('id="p_bl_marks"', 'id="p_cutnote"', 'id="p_mixnote"'):
+        assert needle in html, needle
+    assert "keep_marks" in js and "function tabSize" in js and "mixtab" in js

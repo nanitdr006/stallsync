@@ -1213,3 +1213,8 @@ main[data-dir="down"] { --dx: 18px; } main[data-dir="up"] { --dx: -18px; }
 .card .actions:has(select) { flex-wrap: wrap; row-gap: 6px; }
 .card .actions:has(select) select { flex: 1 0 100%; min-width: 0; }
 .card .actions:has(select) .crop { flex: 1; }
+/* ---- 3.8.1: sheet tabs per size, cutting marks note ---- */
+#sheetTabs button em { font-style: normal; font-size: 11px; opacity: .75; margin-left: 2px; }
+#sheetTabs button.mixtab small { color: var(--accent); }
+#p_cutnote { display: block; margin-top: 4px; line-height: 1.35; }
+#p_cutnote:empty { display: none; }

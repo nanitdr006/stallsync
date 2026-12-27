@@ -33,7 +33,8 @@ PRODUCT_BASE: dict = {
     # a line round each piece to cut on: each side on/off and its distance from the piece edge
     # (inches, + = out in the gap, - = in on the piece), [top, right, bottom, left] of the piece
     "cut_border": {"enabled": False, "sides": [True, True, True, True], "offset_in": [0, 0, 0, 0],
-                   "width_mm": 0.25, "color": "#7a7a7a", "style": "solid"},
+                   "width_mm": 0.25, "color": "#7a7a7a", "style": "solid",
+                   "keep_marks": False},  # False = the border line replaces the cutting marks on the piece
     "mix": False,  # True = printed on the shared mixed sheet together with other sizes
     "kind": "",  # what the size is for (magnet, instant photo, visiting card...), for the size library
     "text": {"enabled": False, "content": "{event} | {date}", "area": [0, 0.9, 1, 0.1],
