@@ -135,21 +135,27 @@ function remember(tag = "") {
   const now = Date.now();
   if (tag && tag === DE.lastTag && now - DE.lastT < 900) { DE.lastT = now; return; }
   DE.lastTag = tag; DE.lastT = now;
-  DE.hist.push(JSON.stringify(DE.d)); if (DE.hist.length > 80) DE.hist.shift();
+  DE.hist.push(snap()); if (DE.hist.length > 80) DE.hist.shift();
   DE.fut = []; DE.dirty = true; histButtons();
+}
+const snap = () => JSON.stringify({ d: DE.d, v: DE.ph?.v, look: DE.ph?.look });
+function unsnap(txt) {
+  const o = JSON.parse(txt);
+  DE.d = o.d;
+  if (DE.ph && o.v) { DE.ph.v = o.v; DE.ph.look = o.look; DE.ph.viewDirty = true; if (DE.rail === "photo") renderRail(); }
 }
 function histButtons() { $("#deUndo").disabled = !DE.hist.length; $("#deRedo").disabled = !DE.fut.length; }
 function undo(redo = false) {
   const from = redo ? DE.fut : DE.hist, to = redo ? DE.hist : DE.fut;
   if (!from.length) return;
-  to.push(JSON.stringify(DE.d)); DE.d = JSON.parse(from.pop()); DE.lastTag = "";
+  to.push(snap()); unsnap(from.pop()); DE.lastTag = "";
   if (DE.sel && !elOf(DE.sel)) DE.sel = null;
   histButtons(); changed({ props: true, rail: true });
 }
 
 /* ---------- drawing ---------- */
 const PX = 900;
-const body = (extra = {}) => JSON.stringify({ design: DE.d, product: $("#deSize").value, photo_id: +$("#dePhoto").value || null, max_px: PX, ...extra });
+const body = (extra = {}) => JSON.stringify({ design: DE.d, product: $("#deSize").value, photo_id: +$("#dePhoto").value || null, max_px: PX, ...phBody(), ...extra });
 async function fetchURL(url, extra) {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: body(extra) });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Preview failed");
@@ -178,7 +184,7 @@ const loadImg = (img, url) => new Promise((ok) => { img.onload = img.onerror = (
 async function refreshBoxes() {
   const v = DE.v;
   try {
-    const r = await api("/api/designs/boxes", { json: { design: DE.d, product: $("#deSize").value } });
+    const r = await api("/api/designs/boxes", { json: { design: DE.d, product: $("#deSize").value, swap: DE.ph ? phSwap() : false } });
     if (v !== DE.v) return;
     DE.boxes = r.boxes; DE.order = r.order;
     drawSel(); prefetch();
@@ -199,7 +205,10 @@ async function prefetch() {
 function dropPre() { if (DE.pre?.ready) { URL.revokeObjectURL(DE.pre.skip); URL.revokeObjectURL(DE.pre.part); } DE.pre = null; }
 
 /* ---------- stage ---------- */
-function pieceIn() { const p = products()[$("#deSize").value] || Object.values(products())[0]; return p.size_in; }
+function pieceIn() {
+  const p = products()[$("#deSize").value] || Object.values(products())[0];
+  return DE.ph && phSwap() ? [p.size_in[1], p.size_in[0]] : p.size_in;
+}
 function fitStage() {
   const st = $("#deScroll"); const [w, h] = pieceIn();
   const aw = st.clientWidth - 48, ah = st.clientHeight - 48;
@@ -425,7 +434,9 @@ const TEXT_PRESETS = [
 function renderRail() {
   $$("#deRail [data-rail]").forEach((b) => b.classList.toggle("on", b.dataset.rail === DE.rail));
   const D = $("#deDrawer"), size = $("#deSize").value;
-  if (DE.rail === "templates") {
+  if (DE.rail === "photo" && DE.ph) {
+    D.innerHTML = phPanel();
+  } else if (DE.rail === "templates") {
     D.innerHTML = `<h3>Templates</h3><p class="muted small">Start from a ready layout. Undo takes you back.</p><div class="de-tpls">${DZ.cat.designs.filter((d) => d.id !== DE.id).map((d) =>
       `<button class="de-tpl" data-tpl="${esc(d.id)}" title="${esc(d.name)}"><img loading="lazy" src="${thumbURL(d.id, size, 200)}" alt=""><span>${esc(d.name)}</span></button>`).join("")}</div>`;
   } else if (DE.rail === "text") {
@@ -534,10 +545,11 @@ function nudge(key, dx, dy) {
 }
 
 /* ---------- open, save ---------- */
-async function openDesignEditor(id, fresh = null) {
+async function openDesignEditor(id, fresh = null, ph = null) {
   await loadDesigns();
   const base = fresh || designById(id);
   if (!base) return toast("Design not found");
+  DE.ph = ph;
   DE.d = clone(base); DE.builtin = !!base.builtin; DE.id = base.id || null;
   delete DE.d.builtin;
   Object.assign(DE, { sel: null, boxes: {}, order: [], hist: [], fut: [], zoom: 0, dirty: false, lastTag: "" });
@@ -551,6 +563,7 @@ async function openDesignEditor(id, fresh = null) {
   const recent = [...S.photos.values()].filter((p) => p.orig_path).sort((a, b) => b.id - a.id).slice(0, 20);
   $("#dePhoto").innerHTML = `<option value="">Sample picture</option>` + recent.map((p) => `<option value="${p.id}">Photo #${p.id} ${esc(srcName(p.source).name)}</option>`).join("");
   $("#deImg").removeAttribute("src"); $("#dePart").hidden = true;
+  phModeUI();
   renderRail(); renderProps();
   $("#designEditor").classList.add("open");
   requestAnimationFrame(fitStage);
@@ -629,6 +642,7 @@ $("#deCanvas").addEventListener("pointerdown", (e) => {
   const x = (e.clientX - c.left) / c.width, y = (e.clientY - c.top) / c.height;
   const inSel = DE.sel && DE.boxes[DE.sel] && e.target.closest("#deSel");
   const key = inSel ? DE.sel : hitTest(x, y);
+  if (DE.ph?.pan && key === "photo" && !h) { if (DE.sel !== "photo") select("photo"); return phPanStart(e); }
   if (key !== DE.sel) select(key);
   if (key) startDrag(e, "move");
 });
@@ -731,3 +745,200 @@ const leaveOK = () => !DE.dirty || confirm("Close the design without saving your
 $("#designEditor").addEventListener("click", (e) => {
   if (e.target.closest("[data-close]") && !leaveOK()) { e.stopPropagation(); e.preventDefault(); }
 }, true);
+
+
+/* ---------- a live photo in the studio ----------
+   Everything the studio has (frame, words, stickers, shapes, background) plus the photo's own
+   crop, zoom, turn and colour. "Done" saves it on that photo and goes back to Live photos. */
+function phSwap() {
+  const ph = DE.ph; if (!ph) return false;
+  const p = products()[ph.product]; if (!p) return false;
+  const [pw, phh] = p.size_in;
+  const c = Math.abs(Math.cos(rad(ph.v.rot))), s = Math.abs(Math.sin(rad(ph.v.rot)));
+  const RW = ph.iw * c + ph.ih * s, RH = ph.iw * s + ph.ih * c;
+  return !!p.match_orientation && pw !== phh && (RW > RH) !== (pw > phh);
+}
+function phRatio() {
+  const [PW, PH] = pieceIn(), b = DE.d.photo.box;
+  const w = Math.max(0.01, Math.min(1, b[0] + b[2]) - Math.max(0, b[0])), h = Math.max(0.01, Math.min(1, b[1] + b[3]) - Math.max(0, b[1]));
+  return (w * PW) / (h * PH);
+}
+// the frame (ratio x 1) turned back onto the photo, and the scale where the photo just covers it
+function phCover(v, ratio) {
+  const c = Math.abs(Math.cos(rad(v.rot))), s = Math.abs(Math.sin(rad(v.rot)));
+  const fw = ratio * c + s, fh = ratio * s + c;
+  return { fw, fh, s0: Math.max(fw / DE.ph.iw, fh / DE.ph.ih) };
+}
+function phClamp(v, ratio) {
+  const { iw, ih } = DE.ph;
+  v.z = Math.max(1, Math.min(8, v.z));
+  const { fw, fh, s0 } = phCover(v, ratio), sc = s0 * v.z;
+  const hx = Math.max(0, (iw - fw / sc) / 2) / iw, hy = Math.max(0, (ih - fh / sc) / 2) / ih;
+  v.x = Math.max(0.5 - hx, Math.min(0.5 + hx, v.x)); v.y = Math.max(0.5 - hy, Math.min(0.5 + hy, v.y));
+}
+// [x, y, w, h] of the turned photo that fills the frame (same as the crop window on Live photos)
+function phCrop() {
+  const ph = DE.ph; if (!ph || !ph.viewDirty) return ph?.crop ?? null;
+  const v = ph.v, ratio = phRatio(); phClamp(v, ratio);
+  const { iw, ih } = ph, { s0 } = phCover(v, ratio), sc = s0 * v.z;
+  const c = Math.abs(Math.cos(rad(v.rot))), s = Math.abs(Math.sin(rad(v.rot)));
+  const RW = iw * c + ih * s, RH = iw * s + ih * c;
+  const px = v.x * iw - iw / 2, py = v.y * ih - ih / 2, co = Math.cos(rad(v.rot)), si = Math.sin(rad(v.rot));
+  const qx = px * co - py * si + RW / 2, qy = px * si + py * co + RH / 2;
+  const w = Math.min(1, ratio / sc / RW), h = Math.min(1, 1 / sc / RH);
+  const cl = (val, m) => Math.max(0, Math.min(1 - m, val));
+  return [cl(qx / RW - w / 2, w), cl(qy / RH - h / 2, h), w, h].map((n) => Math.round(n * 1e5) / 1e5);
+}
+function phFromCrop(crop) {
+  const ph = DE.ph, v = ph.v, ratio = phRatio(), { iw, ih } = ph;
+  const c = Math.abs(Math.cos(rad(v.rot))), s = Math.abs(Math.sin(rad(v.rot)));
+  const RW = iw * c + ih * s, RH = iw * s + ih * c;
+  const [x, y, w] = crop, h = crop[3];
+  const qx = (x + w / 2) * RW - RW / 2, qy = (y + h / 2) * RH - RH / 2, co = Math.cos(rad(-v.rot)), si = Math.sin(rad(-v.rot));
+  v.x = (qx * co - qy * si + iw / 2) / iw; v.y = (qx * si + qy * co + ih / 2) / ih;
+  v.z = ratio / Math.max(1e-6, w * RW) / phCover(v, ratio).s0;
+  phClamp(v, ratio);
+}
+function phBody() {
+  const ph = DE.ph; if (!ph) return {};
+  return { photo_id: ph.pid, adjust: ph.look, crop: phCrop(), rotate: ph.v.rot, swap: phSwap(), name: ph.name ?? null };
+}
+function phModeUI() {
+  const on = !!DE.ph;
+  $("#deRail [data-rail=photo]").hidden = !on;
+  for (const id of ["#deSave", "#deCopy"]) $(id).hidden = on || (id === "#deCopy" && !DE.id);
+  if (on) $("#deDelete").hidden = true;
+  $("#deDone").hidden = $("#deDoneSheet").hidden = !on;
+  $("#deSize").disabled = $("#dePhoto").disabled = on;
+  if (on) {
+    $("#deSize").value = DE.ph.product;
+    if (![...$("#dePhoto").options].some((o) => +o.value === DE.ph.pid)) $("#dePhoto").insertAdjacentHTML("beforeend", `<option value="${DE.ph.pid}">Photo #${DE.ph.pid}</option>`);
+    $("#dePhoto").value = DE.ph.pid;
+    $("#deTitle").textContent = `Photo #${DE.ph.pid} · crop, turn, colour, words and stickers`;
+    DE.rail = "photo";
+  } else if (DE.rail === "photo") DE.rail = "elements";
+}
+const PH_SLIDERS = [["brightness", "Brightness", 0.5, 1.6, 0.02], ["contrast", "Contrast", 0.5, 1.6, 0.02], ["saturation", "Colour", 0, 2, 0.02], ["warmth", "Warmth", -40, 40, 1], ["sharpness", "Sharpness", 0, 2.5, 0.05]];
+function phPanel() {
+  const ph = DE.ph, v = ph.v, L = ph.look;
+  const q = Math.round(v.rot / 90), fine = Math.round((v.rot - q * 90) * 10) / 10;
+  return `<h3>Photo</h3>
+    <div class="ph-sec"><b>Crop &amp; zoom</b>
+      <div class="ph-row"><button class="soft icon-btn" data-phact="zout" title="Zoom out">−</button><input type="range" data-ph="z" min="1" max="8" step="0.01" value="${v.z}"><button class="soft icon-btn" data-phact="zin" title="Zoom in">+</button><b class="ph-val">${Math.round(v.z * 100)}%</b></div>
+      <div class="ph-row"><span class="nudge"><button data-phact="left" title="Show more of the left">←</button><button data-phact="up" title="Up">↑</button><button data-phact="down" title="Down">↓</button><button data-phact="right" title="Right">→</button></span>
+        <button class="soft" data-phact="centre">Centre</button><button class="soft" data-phact="fit" title="The whole frame filled, centred, no zoom">Fit</button></div>
+      <label class="de-check"><input type="checkbox" data-ph="pan" ${ph.pan ? "checked" : ""}> Drag on the photo moves the picture inside its frame</label>
+    </div>
+    <div class="ph-sec"><b>Turn</b>
+      <div class="ph-row"><button class="soft icon-btn" data-phact="rotl" title="Turn left 90°">⟲</button><input type="range" data-ph="rot" min="-45" max="45" step="0.5" value="${fine}"><button class="soft icon-btn" data-phact="rotr" title="Turn right 90°">⟳</button><b class="ph-val">${Math.round(v.rot * 10) / 10}°</b></div>
+      <div class="ph-row"><button class="ghost" data-phact="straight">Straight</button></div>
+    </div>
+    <div class="ph-sec"><b>Colour</b>
+      <div class="ph-looks">${Object.keys(LOOK_NAME).map((k) => `<button data-phlook="${k}" class="${L.preset === k ? "on" : ""}">${esc(LOOK_NAME[k])}</button>`).join("")}</div>
+      <label class="de-check"><input type="checkbox" data-ph="auto" ${L.auto ? "checked" : ""}> Auto fix dull or dark photos</label>
+      ${PH_SLIDERS.map(([k, t, mn, mx, st]) => `<label class="de-range"><span>${t}</span><input type="range" data-ph="${k}" min="${mn}" max="${mx}" step="${st}" value="${L[k] ?? NEUTRAL[k]}"><b>${(+(L[k] ?? NEUTRAL[k])).toFixed(k === "warmth" ? 0 : 2)}</b></label>`).join("")}
+      <div class="ph-row"><button class="soft" data-phact="lookreset">Reset colour</button></div>
+    </div>
+    <p class="muted small">Words: <b>Text</b>. Stickers and shapes: <b>Elements</b>. Frame colour: <b>Background</b>. Click the photo to make its frame bigger, smaller or round.</p>`;
+}
+function phChanged(view = true, delay = 120) {
+  if (view) DE.ph.viewDirty = true;
+  DE.dirty = true;
+  changed({ delay });
+  const vals = $$("#deDrawer .ph-val");
+  if (vals[0]) vals[0].textContent = `${Math.round(DE.ph.v.z * 100)}%`;
+  if (vals[1]) vals[1].textContent = `${Math.round(DE.ph.v.rot * 10) / 10}°`;
+}
+function phTurn(deg, abs = false) {
+  remember("ph-turn");
+  DE.ph.v.rot = normDeg(abs ? deg : DE.ph.v.rot + deg);
+  DE.boxes = {}; fitStage();
+  phChanged(); renderRail();
+}
+function phPan(dx, dy) {  // a move on the screen (px): the picture follows
+  const ph = DE.ph, v = ph.v, ratio = phRatio(), { s0 } = phCover(v, ratio), sc = s0 * v.z;
+  const b = DE.d.photo.box, winW = Math.max(1, $("#deCanvas").clientWidth * b[2]);
+  const k = ratio / sc / winW;  // photo pixels per screen pixel
+  const co = Math.cos(rad(-v.rot)), si = Math.sin(rad(-v.rot));
+  v.x -= ((dx * co - dy * si) * k) / ph.iw; v.y -= ((dx * si + dy * co) * k) / ph.ih;
+  phClamp(v, ratio);
+}
+function phPanStart(e) {
+  remember("ph-pan");
+  const cvs = $("#deCanvas"); cvs.setPointerCapture(e.pointerId);
+  let x = e.clientX, y = e.clientY;
+  cvs.classList.add("ph-panning");
+  const move = (ev) => { phPan(ev.clientX - x, ev.clientY - y); x = ev.clientX; y = ev.clientY; phChanged(true, 60); };
+  const up = () => { cvs.removeEventListener("pointermove", move); cvs.removeEventListener("pointerup", up); cvs.removeEventListener("pointercancel", up); cvs.classList.remove("ph-panning"); phChanged(true, 0); };
+  cvs.addEventListener("pointermove", move); cvs.addEventListener("pointerup", up); cvs.addEventListener("pointercancel", up);
+  e.stopPropagation();
+}
+$("#deDrawer").addEventListener("input", (e) => {
+  const k = e.target.dataset.ph; if (!k || !DE.ph) return;
+  const ph = DE.ph, val = e.target.type === "checkbox" ? e.target.checked : +e.target.value;
+  if (k === "pan") { ph.pan = val; $("#deCanvas").classList.toggle("ph-pan", val); return; }
+  if (k === "z") { remember("ph-z"); ph.v.z = val; return phChanged(); }
+  if (k === "rot") { const q = Math.round(ph.v.rot / 90); ph.v.rot = normDeg(q * 90 + val); remember("ph-rot"); DE.boxes = {}; fitStage(); return phChanged(); }
+  remember("ph-look-" + k);
+  if (k === "auto") ph.look.auto = val; else { ph.look[k] = val; const out = e.target.nextElementSibling; if (out) out.textContent = val.toFixed(k === "warmth" ? 0 : 2); }
+  phChanged(false, 220);
+});
+$("#deDrawer").addEventListener("click", (e) => {
+  if (!DE.ph) return;
+  const lk = e.target.closest("[data-phlook]");
+  if (lk) { remember(); DE.ph.look.preset = lk.dataset.phlook; $$("#deDrawer [data-phlook]").forEach((b) => b.classList.toggle("on", b === lk)); return phChanged(false, 0); }
+  const a = e.target.closest("[data-phact]")?.dataset.phact; if (!a) return;
+  const v = DE.ph.v, step = 40;
+  if (a === "zin" || a === "zout") { remember("ph-z"); v.z *= a === "zin" ? 1.15 : 1 / 1.15; phClamp(v, phRatio()); renderRail(); return phChanged(); }
+  if (a === "rotl") return phTurn(-90);
+  if (a === "rotr") return phTurn(90);
+  if (a === "straight") return phTurn(Math.round(v.rot / 90) * 90, true);
+  if (a === "centre") { remember(); v.x = 0.5; v.y = 0.5; return phChanged(); }
+  if (a === "fit") { remember(); v.x = 0.5; v.y = 0.5; v.z = 1; renderRail(); return phChanged(); }
+  if (a === "lookreset") { remember(); DE.ph.look = { ...NEUTRAL }; renderRail(); return phChanged(false, 0); }
+  const d = { left: [step, 0], right: [-step, 0], up: [0, step], down: [0, -step] }[a];
+  if (d) { remember("ph-move"); phPan(...d); phChanged(); }
+});
+async function openPhotoStudio(pid) {
+  const p = S.photos.get(+pid);
+  if (!p || !p.orig_path) return toast("This photo is still arriving");
+  await loadDesigns();
+  const prod = products()[p.product] || activeProduct();
+  if (!prod) return toast("No size for this photo");
+  const own = p.design && p.design !== "none" ? designById(p.design) : null;
+  const sized = !own && p.design !== "none" && prod.design ? designById(prod.design) : null;
+  let base = own || sized;
+  if (!base) {  // no design yet: the size's own white space round the photo, nothing else
+    const [w, h] = prod.size_in, [t, r, b, l] = prod.frame_in || [0, 0, 0, 0], bd = +prod.border_in || 0;
+    base = { name: "Photo", bg: { color: prod.fit_background || "#ffffff" }, decor: [], texts: [],
+      photo: { box: [(l + bd) / w, (t + bd) / h, Math.max(0.1, (w - l - r - 2 * bd) / w), Math.max(0.1, (h - t - b - 2 * bd) / h)], radius: 0, border: 0, shape: "rect" } };
+  }
+  base = clone(base); base.id = own ? base.id : ""; delete base.builtin;
+  // the photo's size on screen (for crop maths)
+  const img = new Image();
+  await new Promise((ok) => { img.onload = img.onerror = ok; img.src = `/media/preview/${p.id}`; });
+  const ph = { pid: p.id, product: p.product in products() ? p.product : S.settings?.config?.active_product,
+    iw: img.naturalWidth || 1200, ih: img.naturalHeight || 800, look: { ...NEUTRAL, ...(p.adjust || defaultLook()) },
+    v: { z: 1, x: 0.5, y: 0.5, rot: normDeg(p.rotate || 0) }, crop: p.crop || null, viewDirty: false, pan: false, name: p.name || "" };
+  await openDesignEditor(null, base, ph);
+  if (p.crop) { phFromCrop(p.crop); DE.ph.viewDirty = true; }
+  fitStage(); renderRail(); dePreview(0);
+}
+async function phDone(addToSheet) {
+  const ph = DE.ph; if (!ph) return;
+  const b = { design: DE.d, adjust: ph.look, rotate: ph.v.rot, crop: phCrop(), print_copies: addToSheet ? (S.copies?.[ph.pid] || 1) : 0 };
+  try {
+    $("#deDone").disabled = $("#deDoneSheet").disabled = true;
+    await api(`/api/photos/${ph.pid}/studio`, { json: b });
+    await loadDesigns(true);
+    DE.dirty = false;
+    $("#designEditor").classList.remove("open");
+    if (addToSheet) followProduct?.(ph.product);
+    toast(`Photo #${ph.pid} saved${addToSheet ? " and added to the sheet" : ""}. It is back in Live photos.`, "info");
+    if (S.page !== "live") go("live");
+    setTimeout(() => { const card = document.querySelector(`#grid .card[data-id="${ph.pid}"]`); card?.scrollIntoView({ block: "center", behavior: "smooth" }); card?.classList.add("flash"); setTimeout(() => card?.classList.remove("flash"), 1600); }, 500);
+  } catch (err) { $("#deNote").textContent = err.message; }
+  finally { $("#deDone").disabled = $("#deDoneSheet").disabled = false; }
+}
+$("#deDone").onclick = () => phDone(false);
+$("#deDoneSheet").onclick = () => phDone(true);

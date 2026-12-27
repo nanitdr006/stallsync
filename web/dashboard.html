@@ -10,6 +10,7 @@
 <script src="/static/motion.js" defer></script>
 <script src="/static/dashboard.js" defer></script>
 <script src="/static/studio.js" defer></script>
+<script src="/static/tour.js" defer></script>
 <script>(function () { var d = document.documentElement, t = localStorage.getItem("ss-theme") || "light", a = localStorage.getItem("ss-accent");
   if (t === "auto") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   d.dataset.theme = t; if (a && a !== "coral") d.dataset.accent = a; })();</script>
@@ -34,6 +35,7 @@
     <a data-page="customers"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M15.5 4.6a3.2 3.2 0 0 1 0 6.2M17.5 14.3c1.6.7 2.7 2.3 3 4.7"/></svg>Customers<span class="navcount ok" id="navCust"></span></a>
     <div class="nav-label">Manage</div>
     <a data-page="events"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Events</a>
+    <a id="navTour" class="nav-tour" title="A short guided tour of the app"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>Demo tour</a>
     <a data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings<span class="navcount new" id="navUpdate" hidden>NEW</span></a>
   </nav>
   <div class="side-foot">
@@ -57,6 +59,7 @@
     <div class="chips" id="printerChips"></div>
     <button id="flushBtn" class="soft" title="Print every waiting sheet now, full or not">Print all sheets</button>
     <button id="pauseBtn" class="soft">Pause</button>
+    <button class="ghost tour-btn" id="tourBtn" title="Demo tour: see how everything works" aria-label="Demo tour">i</button>
   </header>
 
   <div class="banner" id="pauseBanner" hidden>
@@ -209,6 +212,10 @@
       <div class="panel-head"><h2>Design for each size</h2><span class="muted small">New photos of that size get this design. Photos not printed yet change too.</span></div>
       <div class="dz-uses" id="dzUses"></div>
     </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Edit a live photo</h2><span class="muted small">Open a photo with every studio tool: crop, zoom, turn, colour, words, stickers and frame. <b>Done</b> puts it back on Live photos.</span></div>
+      <div class="dz-photos" id="dzPhotos"></div>
+    </div>
     <div class="dz-toolbar"><b>All designs</b><div class="grow"></div><span class="muted small">Preview on</span><select id="dzSize"></select>
       <div class="seg small" id="dzFilter"><button data-f="all" class="on">All</button><button data-f="mine">Mine</button><button data-f="love">Love</button><button data-f="kids">Kids</button><button data-f="name">With name</button></div></div>
     <div class="dz-grid" id="dzGrid"></div>
@@ -280,6 +287,23 @@
               <label class="field"><span>Cutting lines</span><select id="p_cutstyle">
                 <option value="none">None</option><option value="edge">Marks in the sheet margin</option><option value="corners">Marks at every corner</option>
                 <option value="outline">Thin line round each piece</option><option value="dashed">Dashed line round each piece</option></select></label>
+            </div>
+            <h3>Border line to cut on <span class="muted small">(a line round every photo)</span></h3>
+            <div class="checks"><label><input type="checkbox" id="p_bl_on"> Print a border line round each piece</label></div>
+            <div id="blRow" hidden>
+              <p class="muted small">Tick the sides you want. The distance is from the edge of the piece: <b>0</b> = right on the edge, more = out in the gap, a minus number = in on the photo.</p>
+              <div class="bl-grid">
+                <label class="field bl-side"><span><input type="checkbox" id="p_bl_t"> Top <i class="u"></i></span><input id="p_bo_t" type="number" step="0.01"></label>
+                <label class="field bl-side"><span><input type="checkbox" id="p_bl_b"> Bottom <i class="u"></i></span><input id="p_bo_b" type="number" step="0.01"></label>
+                <label class="field bl-side"><span><input type="checkbox" id="p_bl_l"> Left <i class="u"></i></span><input id="p_bo_l" type="number" step="0.01"></label>
+                <label class="field bl-side"><span><input type="checkbox" id="p_bl_r"> Right <i class="u"></i></span><input id="p_bo_r" type="number" step="0.01"></label>
+              </div>
+              <div class="field-row">
+                <label class="field"><span>Thickness (mm)</span><input id="p_bl_w" type="number" step="0.05" min="0.05" max="3"></label>
+                <label class="field"><span>Line</span><select id="p_bl_s"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
+                <label class="field"><span>Colour</span><input id="p_bl_c" type="color"></label>
+                <label class="field"><span>&nbsp;</span><button class="soft" id="p_bl_same" type="button" title="Use the top distance on all four sides">Same on all sides</button></label>
+              </div>
             </div>
             <div class="checks">
               <label><input type="checkbox" id="p_rotate"> Turn pieces if more fit</label>
@@ -576,25 +600,38 @@
       </div>
       <div class="ed-pane center" id="edCrop" hidden>
         <div class="crop-layout">
-          <div class="crop-wrap" id="cropWrap"><img id="cropImg" alt=""><div class="crop-box" id="cropBox"></div></div>
+          <div class="crop-wrap" id="cropWrap"><img id="cropImg" alt="" draggable="false"><div class="crop-box" id="cropBox"></div></div>
           <div class="crop-result"><span class="muted small">How it prints</span><div class="crop-result-img"><img id="cropResult" alt=""><div class="spinner" id="cropSpin" hidden></div></div></div>
         </div>
         <div class="crop-tools">
-          <button class="soft icon-btn" data-crop="out" title="Zoom out">−</button>
-          <input type="range" id="cropZoom" min="1" max="6" step="0.01" value="1" title="Zoom">
-          <button class="soft icon-btn" data-crop="in" title="Zoom in">+</button>
-          <b class="crop-pct" id="cropPct">100%</b>
+          <span class="crop-group" title="Zoom the photo">
+            <button class="soft icon-btn" data-crop="out" title="Zoom out (−)">−</button>
+            <input type="range" id="cropZoom" min="1" max="8" step="0.01" value="1" aria-label="Zoom">
+            <button class="soft icon-btn" data-crop="in" title="Zoom in (+)">+</button>
+            <b class="crop-pct" id="cropPct">100%</b>
+          </span>
+          <span class="crop-group" title="Turn the photo">
+            <button class="soft icon-btn" data-crop="rotl" title="Turn left 90° (Shift+R)">⟲</button>
+            <input type="range" id="cropRot" min="-45" max="45" step="0.5" value="0" aria-label="Straighten">
+            <button class="soft icon-btn" data-crop="rotr" title="Turn right 90° (R)">⟳</button>
+            <b class="crop-pct" id="cropDeg">0°</b>
+            <button class="ghost small-btn" data-crop="straight" title="Back to straight">Straight</button>
+          </span>
+        </div>
+        <div class="crop-tools">
           <span class="nudge" title="Move the photo in the frame"><button data-crop="left" title="Left">←</button><button data-crop="up" title="Up">↑</button><button data-crop="down" title="Down">↓</button><button data-crop="right" title="Right">→</button></span>
           <button class="soft" data-crop="center">Centre</button>
+          <button class="soft" data-crop="reset">Reset</button>
           <button class="soft" id="cropAuto">Auto crop</button>
         </div>
-        <p class="muted small center">Drag the bright frame to choose the part that prints. Scroll, pinch or use + − to zoom, the arrows (or arrow keys) to move it left, right, up and down.</p>
+        <p class="muted small center">Drag the photo to move it in the frame. Pinch or scroll to zoom in and out. Turn two fingers (or use the turn slider, ⟲ ⟳, the [ ] keys or Shift + scroll) to rotate.</p>
       </div>
     </div>
     <footer>
       <label class="check-inline" id="edDefaultWrap"><input type="checkbox" id="edDefault"> Also use this look for new photos</label>
       <div class="grow"></div>
       <span class="stepper" id="edCopiesWrap" title="Pieces to print"><button data-ed="minus">−</button><span id="edCopies">1</span><button data-ed="plus">+</button></span>
+      <button class="ghost" id="edStudio" title="Open this photo in the design studio: words, stickers, frame and more">✦ Studio</button>
       <button class="soft" id="edSave">Save</button>
       <button class="primary" id="edPrint">Save &amp; add to sheet</button>
     </footer>
@@ -664,6 +701,7 @@
       <button class="ghost" data-close>✕</button></header>
     <div class="body de-body">
       <nav class="de-rail" id="deRail">
+        <button data-rail="photo" hidden><i>▣</i><span>Photo</span></button>
         <button data-rail="templates"><i>▦</i><span>Templates</span></button>
         <button data-rail="text"><i class="t">T</i><span>Text</span></button>
         <button data-rail="elements" class="on"><i>◆</i><span>Elements</span></button>
@@ -695,7 +733,8 @@
     </div>
     <footer><button class="danger" id="deDelete">Delete</button><span class="muted small" id="deNote"></span><div class="grow"></div>
       <span class="muted small">Exactly as it prints. Dashed words are examples: they show only here.</span>
-      <button class="soft" id="deCopy">Save as a copy</button><button class="primary" id="deSave">Save design</button></footer>
+      <button class="soft" id="deCopy">Save as a copy</button><button class="primary" id="deSave">Save design</button>
+      <button class="soft" id="deDone" hidden title="Save this photo and go back to Live photos">✓ Done</button><button class="primary" id="deDoneSheet" hidden title="Save, go back to Live photos and put it on the sheet">✓ Done &amp; add to sheet</button></footer>
   </div>
 </div>
 
@@ -709,6 +748,7 @@
       <div><kbd>P</kbd><span>Add to sheet (selected photos, or the highlighted one)</span></div>
       <div><kbd>1</kbd>…<kbd>9</kbd><span>Number of pieces</span></div>
       <div><kbd>E</kbd><span>Edit colour / crop</span></div>
+      <div><kbd>S</kbd><span>Open the photo in the design studio</span></div>
       <div><kbd>X</kbd><span>Reject</span></div>
       <div><kbd>A</kbd><span>Select all waiting photos</span></div>
       <div><kbd>F</kbd><span>Print sheet now</span></div>

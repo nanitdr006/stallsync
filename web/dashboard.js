@@ -181,7 +181,8 @@ function cardHTML(p) {
       <button class="primary print" data-act="print" ${canPrint ? "" : "disabled"} title="Add to the sheet (P)">Print</button>
     </div>
     <div class="actions">${productSelect(p)}
-      <button class="soft crop" data-act="edit" title="Colour and crop (E)" ${p.orig_path ? "" : "disabled"}>Edit</button>${rejectBtn}
+      <button class="soft crop" data-act="edit" title="Colour and crop (E)" ${p.orig_path ? "" : "disabled"}>Edit</button>
+      <button class="soft studio-btn" data-act="studio" title="Design studio: crop, turn, colour, words, stickers (S)" ${p.orig_path ? "" : "disabled"}>✦</button>${rejectBtn}
     </div>`;
 }
 const matchesFilter = (p) => S.filter === "all" || p.status === S.filter;
@@ -250,6 +251,7 @@ $("#grid").addEventListener("click", async (e) => {
     else if (act === "reject") await api(`/api/photos/${id}/reject`, { json: {} });
     else if (act === "restore") await api(`/api/photos/${id}/restore`, { json: {} });
     else if (act === "edit") openEditor({ p });
+    else if (act === "studio") openPhotoStudio(id);
     else if (act === "view") {
       if (S.sel.size || e.ctrlKey || e.metaKey || e.shiftKey) toggleSel(id, e.shiftKey);  // while selecting, a click selects
       else if (p.processed_path) view(`/media/processed/${id}?v=${p._v || 0}`);
@@ -363,13 +365,16 @@ function sheetCardsHTML(pid, { emptyCard = true } = {}) {
   sheets.forEach((part, s) => {
     const key = hashStr(sheetState(pid) + "#" + s);
     const count = part.ids.length, full = !!part.full;
-    const hits = part.boxes.map((bx, i) => `<button data-i="${part.idx[i]}" title="Photo #${part.ids[i]}: click to take it off this sheet" style="left:${(bx[0] / sw) * 100}%;top:${(bx[1] / sh) * 100}%;width:${(bx[2] / sw) * 100}%;height:${(bx[3] / sh) * 100}%"></button>`).join("");
+    const sel = S.scSel && S.scSel.pid === pid && S.scSel.sheet === s ? S.scSel.slot : -1;
+    const hits = part.boxes.map((bx, i) => `<button data-i="${part.idx[i]}" data-slot="${i}" data-photo="${part.ids[i]}" class="${i === sel ? "sel" : ""}" title="Photo #${part.ids[i]}: drag to move it anywhere on the sheet, click to pick it for the arrows" style="left:${(bx[0] / sw) * 100}%;top:${(bx[1] / sh) * 100}%;width:${(bx[2] / sw) * 100}%;height:${(bx[3] / sh) * 100}%"><i class="x" data-remove title="Take it off this sheet">✕</i></button>`).join("");
     html += `<div class="sheet-card ${full ? "full" : ""}" data-pid="${esc(pid)}" data-sheet="${s}">
       <div class="sc-head"><b>${n > 1 ? `Sheet ${s + 1} of ${n}` : "Sheet"}</b><span class="muted small">${esc(sheetName(prod))}</span>
-        <span class="sc-count">${prod.mixed ? `${count} piece${count === 1 ? "" : "s"}` : `${count} / ${slots}`}</span>${full ? '<span class="sc-full">Full</span>' : ""}</div>
+        <span class="sc-count">${prod.mixed ? `${count} piece${count === 1 ? "" : "s"}` : `${count} / ${slots}`}</span>${full ? '<span class="sc-full">Full</span>' : ""}${part.overlap ? '<span class="sc-warn" title="Two pieces overlap or one is off the paper: drag it to a free place">⚠ Overlap</span>' : ""}</div>
       <div class="sc-stage"><div class="sc-img" style="aspect-ratio:${sw} / ${sh};width:min(100%, calc(var(--sc-h) * ${sw / sh}))"><img src="/api/sheet/preview.jpg?product=${encodeURIComponent(pid)}&sheet=${s}&k=${key}" alt="Sheet preview"><div class="sc-hits">${hits}</div></div></div>
       ${count ? "" : `<div class="muted small">${prod.mixed ? "Empty: photos of every size marked <b>Mixed sheet</b> share this sheet." : `Empty: ${slots} pieces of ${sizeText(prod.size_in)} fit.`} Press <b>Print</b> on a photo to add it.</div>`}
-      <div class="sc-place" title="Where the photos sit on a sheet that is not full"><span class="muted small">Place</span><div class="seg tiny" data-align-for="${esc(pid)}">${Object.entries(ALIGN_TXT).map(([k, t]) => `<button data-align="${k}" class="${k === align ? "on" : ""}">${t}</button>`).join("")}</div></div>
+      ${count ? `<div class="sc-move"><span class="muted small sc-move-what">${sel >= 0 ? `Move photo #${part.ids[sel]}` : "Move all"}</span>
+        <span class="nudge" title="Move ${sel >= 0 ? "the picked photo" : "every photo on this sheet"} (hold Shift for big steps)"><button data-move="left" title="Left">←</button><button data-move="up" title="Up">↑</button><button data-move="down" title="Down">↓</button><button data-move="right" title="Right">→</button></span>
+        ${part.custom ? '<button class="ghost small-btn" data-move="reset" title="Back to the normal arrangement">Reset</button>' : ""}</div>` : ""}
       <div class="sc-btns"><button class="primary" data-sheet-act="print" ${count ? "" : "disabled"}>${full ? "Print" : "Print now"}${n > 1 ? " sheet " + (s + 1) : ""}</button>
         <a class="btn soft${count ? "" : " disabled"}" ${count ? `href="/api/sheet/pdf?product=${encodeURIComponent(pid)}&sheet=${s}" download` : ""} title="Download this sheet as a PDF without printing it">⬇ PDF</a>
         <button class="soft" data-sheet-act="clear" ${count ? "" : "disabled"} title="Take every photo off this sheet">Clear</button></div>
@@ -424,6 +429,15 @@ async function setSheetAlign(pid, align) {
     toast(`Photos now sit at the ${align} of part-full sheets`, "info");
   } catch (err) { toast(err.message); }
 }
+/* after "Print": say what really happens, so a sheet never silently waits */
+function sentToast(q) {
+  const ps = (q && q.printers) || [];
+  const ready = ps.filter((p) => !p.paused);
+  if (!ps.length || !ready.length) { toast("The sheet is waiting: every printer is paused. Press Resume on Print queue.", "error"); return; }
+  const asleep = ready.filter((p) => !p.ok);
+  if (asleep.length === ready.length) toast(`Sent. Windows says: ${asleep[0].text || "printer not ready"}. It prints as soon as the printer is ready.`, "info");
+  else toast("Sheet sent to the printer", "info");
+}
 async function sheetClick(e) {
   const tab = e.target.closest("[data-prod]");
   if (tab) { S.sheetProd = tab.dataset.prod; renderSheet(); return; }
@@ -432,7 +446,7 @@ async function sheetClick(e) {
     try {
       const q = await api("/api/queue/flush", { json: { product: all.dataset.printAll } });
       all.closest(".sheet-group")?.querySelectorAll(".sheet-card").forEach((c, i) => setTimeout(() => M.sheetToPrinter(c), i * 90));
-      renderQueue(q); toast("Sent to the printer", "info");
+      renderQueue(q); sentToast(q);
     } catch (err) { toast(err.message); }
     return;
   }
@@ -442,15 +456,100 @@ async function sheetClick(e) {
   const product = card.dataset.pid, sheet = +card.dataset.sheet;
   try {
     const hit = e.target.closest(".sc-hits [data-i]");
-    if (hit) { renderQueue(await api("/api/sheet/remove", { json: { product, index: +hit.dataset.i } })); toast("Taken off the sheet; the photo is back in Waiting", "info"); return; }
+    if (hit && e.target.closest("[data-remove]")) {
+      S.scSel = null;
+      renderQueue(await api("/api/sheet/remove", { json: { product, index: +hit.dataset.i } })); toast("Taken off the sheet; the photo is back in Waiting", "info"); return;
+    }
+    if (hit) {  // pick this piece for the arrows (click again: all pieces)
+      if (hit._dragged) { hit._dragged = false; return; }
+      const slot = +hit.dataset.slot;
+      const same = S.scSel && S.scSel.pid === product && S.scSel.sheet === sheet && S.scSel.slot === slot;
+      S.scSel = same ? null : { pid: product, sheet, slot };
+      card.querySelectorAll(".sc-hits [data-slot]").forEach((x) => x.classList.toggle("sel", !same && +x.dataset.slot === slot));
+      card.querySelector(".sc-move-what").textContent = same ? "Move all" : `Move photo #${hit.dataset.photo}`;
+      return;
+    }
+    const mv = e.target.closest("[data-move]")?.dataset.move;
+    if (mv) {
+      if (mv === "reset") { S.scSel = null; renderQueue(await api("/api/sheet/reset_places", { json: { product, sheet } })); return; }
+      const step = e.shiftKey ? 0.5 : 0.1;  // inches
+      const [dx, dy] = { left: [-step, 0], right: [step, 0], up: [0, -step], down: [0, step] }[mv];
+      const slot = S.scSel && S.scSel.pid === product && S.scSel.sheet === sheet ? S.scSel.slot : null;
+      renderQueue(await api("/api/sheet/nudge", { json: { product, sheet, slot, dx, dy } }));
+      return;
+    }
     const act = e.target.closest("[data-sheet-act]")?.dataset.sheetAct;
-    if (act === "print") { const q = await api("/api/queue/flush", { json: { product, sheet } }); M.sheetToPrinter(card); renderQueue(q); toast("Sheet sent to the printer", "info"); }
+    if (act === "print") { const q = await api("/api/queue/flush", { json: { product, sheet } }); M.sheetToPrinter(card); renderQueue(q); sentToast(q); }
     else if (act === "clear") {
       if (!confirm("Take every photo off this sheet? They go back to Waiting.")) return;
       renderQueue(await api("/api/sheet/clear", { json: { product, sheet } }));
     }
   } catch (err) { toast(err.message); }
 }
+/* drag a piece anywhere on a waiting sheet: a grid shows while it moves and it snaps
+   to the grid, the paper's centre and the other pieces' edges (hold Alt for no snapping) */
+function sheetDragStart(e) {
+  const hit = e.target.closest(".sc-hits [data-slot]");
+  if (!hit || e.button > 0 || e.target.closest("[data-remove]")) return;
+  const card = hit.closest(".sheet-card"), img = hit.closest(".sc-img");
+  const product = card.dataset.pid, sheet = +card.dataset.sheet, slot = +hit.dataset.slot;
+  const prod = sheetProducts()[product]; const part = bucketOf(product)?.plan?.[sheet];
+  if (!prod || !part) return;
+  const [sw, sh] = prod.sheet_in, box = part.boxes[slot];
+  const r = img.getBoundingClientRect(), k = r.width / sw;  // screen px per inch
+  const others = part.boxes.filter((_, i) => i !== slot);
+  const d = { x0: e.clientX, y0: e.clientY, bx: box[0], by: box[1], w: box[2], h: box[3], moved: false, x: box[0], y: box[1] };
+  hit.setPointerCapture(e.pointerId);
+  const grid = 0.25, snapIn = 8 / k;  // snap within 8 screen pixels
+  const snap = (v, size, lines) => {
+    let best = v, gap = snapIn;
+    for (const L of lines) for (const edge of [0, size, size / 2]) { const g = Math.abs(v + edge - L); if (g < gap) { gap = g; best = L - edge; } }
+    return [best, gap < snapIn ? best : null];
+  };
+  const move = (ev) => {
+    const dx = (ev.clientX - d.x0) / k, dy = (ev.clientY - d.y0) / k;
+    if (!d.moved && Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) < 4) return;
+    if (!d.moved) {
+      d.moved = true; img.classList.add("placing"); hit.classList.add("dragging");
+      img.style.setProperty("--gx", `${(grid / sw) * 100}%`); img.style.setProperty("--gy", `${(grid / sh) * 100}%`);
+      const ph = S.photos.get(+hit.dataset.photo);
+      hit.style.backgroundImage = ph ? `url(/media/thumb/${ph.id}?v=${ph._v || 0})` : "";
+      d.mask = document.createElement("div"); d.mask.className = "sc-mask";
+      Object.assign(d.mask.style, { left: hit.style.left, top: hit.style.top, width: hit.style.width, height: hit.style.height });
+      img.appendChild(d.mask);
+      d.guides = document.createElement("div"); d.guides.className = "sc-guides"; img.appendChild(d.guides);
+    }
+    let x = Math.max(0, Math.min(sw - d.w, d.bx + dx)), y = Math.max(0, Math.min(sh - d.h, d.by + dy));
+    let gxLine = null, gyLine = null;
+    if (!ev.altKey) {
+      const xs = [0, sw, sw / 2, ...others.flatMap((o) => [o[0], o[0] + o[2]])];
+      const ys = [0, sh, sh / 2, ...others.flatMap((o) => [o[1], o[1] + o[3]])];
+      const [sx, lx] = snap(x, d.w, xs), [sy, ly] = snap(y, d.h, ys);
+      if (lx !== null) { x = sx; gxLine = xs.find((L) => [0, d.w, d.w / 2].some((e2) => Math.abs(x + e2 - L) < 1e-6)); }
+      else x = Math.round(x / grid) * grid;
+      if (ly !== null) { y = sy; gyLine = ys.find((L) => [0, d.h, d.h / 2].some((e2) => Math.abs(y + e2 - L) < 1e-6)); }
+      else y = Math.round(y / grid) * grid;
+      x = Math.max(0, Math.min(sw - d.w, x)); y = Math.max(0, Math.min(sh - d.h, y));
+    }
+    d.x = x; d.y = y;
+    hit.style.left = `${(x / sw) * 100}%`; hit.style.top = `${(y / sh) * 100}%`;
+    const hitsOver = others.some((o) => x < o[0] + o[2] - 1e-3 && o[0] < x + d.w - 1e-3 && y < o[1] + o[3] - 1e-3 && o[1] < y + d.h - 1e-3);
+    hit.classList.toggle("bad", hitsOver);
+    d.guides.innerHTML = (gxLine != null ? `<i class="v" style="left:${(gxLine / sw) * 100}%"></i>` : "") + (gyLine != null ? `<i class="h" style="top:${(gyLine / sh) * 100}%"></i>` : "");
+  };
+  const up = async () => {
+    hit.removeEventListener("pointermove", move); hit.removeEventListener("pointerup", up); hit.removeEventListener("pointercancel", up);
+    if (!d.moved) return;
+    hit._dragged = true; setTimeout(() => { hit._dragged = false; }, 400);
+    S.scSel = { pid: product, sheet, slot };
+    try { renderQueue(await api("/api/sheet/move", { json: { product, sheet, slot, x: d.x, y: d.y } })); }
+    catch (err) { toast(err.message); }
+    finally { img.classList.remove("placing"); d.mask?.remove(); d.guides?.remove(); hit.classList.remove("dragging", "bad"); }
+  };
+  hit.addEventListener("pointermove", move); hit.addEventListener("pointerup", up); hit.addEventListener("pointercancel", up);
+}
+$("#sheetPanel").addEventListener("pointerdown", sheetDragStart);
+$("#queueSheets").addEventListener("pointerdown", sheetDragStart);
 $("#sheetPanel").addEventListener("click", sheetClick);
 $("#queueSheets").addEventListener("click", sheetClick);
 $("#timerToggle").onchange = (e) => saveSettings({ print: { batch_timer: e.target.checked } },
@@ -499,6 +598,7 @@ document.addEventListener("keydown", (e) => {
     else if (target != null) printPhoto(target).catch((err) => toast(err.message));
   }
   else if (k === "e" || k === "E") { if (S.sel.size > 1) openEditor({ ids: [...S.sel] }); else if (target != null) openEditor({ p: S.photos.get(target) }); }
+  else if ((k === "s" || k === "S") && !e.ctrlKey && !e.metaKey && target != null) openPhotoStudio(target);
   else if (k === "x" || k === "X" || k === "Delete") {
     if (S.sel.size) bulk("reject"); else if (target != null) api(`/api/photos/${target}/reject`, { json: {} }).then(() => move(1)).catch((err) => toast(err.message));
   }
@@ -606,10 +706,11 @@ function renderJobs() {
   $("#jobs").innerHTML = jobs.map((j) => `
     <div class="job" data-id="${j.id}">
       ${j.sheet_path ? `<img src="/media/sheet/${j.id}" data-act="view" alt="">` : '<span style="width:54px"></span>'}
-      <span class="grow"><b>Sheet ${j.id}</b> <span class="muted">· ${j.photo_ids.length} piece(s) · ${esc(j.product === MIX ? "Mixed sheet" : products()[j.product]?.label || j.product || "")}</span><br>
+      <span class="grow"><b>Sheet ${j.id}</b>${j.reprint_of ? ` <span class="again-pill" title="Printed again from sheet ${j.reprint_of}; not counted again in Sales">again · ${j.reprint_of}</span>` : ""} <span class="muted">· ${j.photo_ids.length} piece(s) · ${esc(j.product === MIX ? "Mixed sheet" : products()[j.product]?.label || j.product || "")}</span><br>
         <span class="small ${j.status === "error" ? "problem" : "muted"}">${j.status === "error" ? esc(j.error || "") : clock(j.finished || j.created)}${j.printer ? " · " + esc(j.printer) : ""}</span></span>
       <span class="status-pill ${cls[j.status] || ""}">${label[j.status] || j.status}</span>
       ${j.sheet_path ? `<a class="btn soft pdf-btn" href="/api/jobs/${j.id}/sheet.pdf" download title="Download this sheet as a PDF (real paper size, full quality)">⬇ PDF</a>` : ""}
+      ${["done", "cancelled"].includes(j.status) ? '<button data-act="reprint" class="soft" title="Print this sheet again, exactly the same (not counted again in Sales)">⟳ Reprint</button>' : ""}
       ${j.status === "error" ? '<button data-act="retry" class="primary">Retry</button>' : ""}${j.status === "error" || j.status === "pending" ? '<button data-act="cancel" class="soft">Cancel</button>' : ""}
       ${["done", "cancelled", "error"].includes(j.status) ? '<button data-act="delete" class="ghost del-btn" title="Delete this sheet from the list (its picture and PDF are removed; sales stay)">🗑</button>' : ""}
     </div>`).join("");
@@ -634,6 +735,15 @@ $("#jobs").addEventListener("click", async (e) => {
       S.jobs.delete(+id);
       if (row) { M.out(row); setTimeout(renderJobs, 280); } else renderJobs();
     } catch (err) { toast(err.message); }
+    return;
+  }
+  if (t.dataset.act === "reprint") {
+    try {
+      t.disabled = true;
+      const r = await api(`/api/jobs/${id}/reprint`, { json: {} });
+      M.sheetToPrinter?.(t.closest(".job"));
+      toast(`Sheet ${id} is printing again (new sheet ${r.id})`, "info");
+    } catch (err) { toast(err.message); } finally { t.disabled = false; }
     return;
   }
   try { await api(`/api/jobs/${id}/${t.dataset.act}`, { json: {} }); } catch (err) { toast(err.message); }
@@ -797,7 +907,7 @@ async function saveEditor(print, useDefault = false) {
     if (!useDefault && !ED.lookDirty) { body.keep_look = true; body.make_default = false; }  // only the design changed
     if (ED.mode === "photo" || ED.designDirty) { if (ED.design !== undefined) body.design = ED.design; body.texts = ED.texts; }
     if (ED.mode === "photo" || (ED.nameDirty && ED.name.trim())) body.name = ED.name.trim();
-    if (ED.mode === "photo") { body.ids = [ED.p.id]; if (ED.cropDirty) body.crop = ED.crop; S.copies[ED.p.id] = ED.copies; }
+    if (ED.mode === "photo") { body.ids = [ED.p.id]; if (ED.cropDirty) { body.crop = ED.crop; body.rotate = ED.rotate || 0; } S.copies[ED.p.id] = ED.copies; }
     else if (ED.scope) body.scope = ED.scope; else body.ids = ED.ids;
     const r = await api("/api/photos/adjust", { json: body });
     if (print) followProduct(S.photos.get((body.ids || [])[0])?.product);
@@ -807,9 +917,15 @@ async function saveEditor(print, useDefault = false) {
   } catch (err) { toast(err.message); }
 }
 $("#edSave").onclick = () => saveEditor(false);
+$("#edStudio").onclick = () => {
+  const p = ED.p; if (!p) return;
+  if ((ED.lookDirty || ED.cropDirty || ED.designDirty) && !confirm("Leave this window without saving? The studio opens the photo as it was saved.")) return;
+  $("#photoEditor").classList.remove("open"); openPhotoStudio(p.id);
+};
 $("#edPrint").onclick = () => saveEditor(true);
 
-const C = { p: null, cx: 0.5, cy: 0.5, z: 1, aspect: 1 };
+/* crop: the frame stays still, the photo moves, zooms and turns under it (like a phone) */
+const C = { p: null, iw: 1, ih: 1, rot: 0, z: 1, ux: 0.5, uy: 0.5, aspect: 1, FW: 1, FH: 1, VW: 1, VH: 1 };
 function cropAspectFor(imgW, imgH) {
   const prod = products()[C.p.product] || activeProduct(); if (!prod) return 1;
   let [pw, ph] = prod.size_in;
@@ -824,35 +940,79 @@ function cropAspectFor(imgW, imgH) {
   if (w > l + r && h > t + bt) { w -= l + r; h -= t + bt; }
   return w / h;
 }
+const rad = (d) => (d * Math.PI) / 180;
+const normDeg = (d) => { d = ((((d + 180) % 360) + 360) % 360) - 180; return Math.round(d * 100) / 100; };
+function rotDims(deg) {
+  const c = Math.abs(Math.cos(rad(deg))), s = Math.abs(Math.sin(rad(deg)));
+  return [C.iw * c + C.ih * s, C.iw * s + C.ih * c];
+}
+function cropLayout() {
+  const wrap = $("#cropWrap");
+  C.VW = wrap.clientWidth || 1; C.VH = wrap.clientHeight || 1;
+  const [RW, RH] = rotDims(C.rot);
+  C.aspect = cropAspectFor(Math.round(RW), Math.round(RH));
+  const mw = C.VW * 0.84, mh = C.VH * 0.84;
+  [C.FW, C.FH] = mw / mh > C.aspect ? [mh * C.aspect, mh] : [mw, mw / C.aspect];
+}
+// the frame turned back onto the photo: its size in photo pixels at scale 1
+function frameOnPhoto() {
+  const c = Math.abs(Math.cos(rad(C.rot))), s = Math.abs(Math.sin(rad(C.rot)));
+  return [C.FW * c + C.FH * s, C.FW * s + C.FH * c];
+}
+const coverScale = () => { const [fw, fh] = frameOnPhoto(); return Math.max(fw / C.iw, fh / C.ih); };
+const cropScale = () => coverScale() * C.z;
+function cropClamp() {
+  C.z = Math.max(1, Math.min(8, C.z));
+  const sc = cropScale(), [fw, fh] = frameOnPhoto();
+  const hx = Math.max(0, (C.iw - fw / sc) / 2) / C.iw, hy = Math.max(0, (C.ih - fh / sc) / 2) / C.ih;
+  C.ux = Math.max(0.5 - hx, Math.min(0.5 + hx, C.ux)); C.uy = Math.max(0.5 - hy, Math.min(0.5 + hy, C.uy));
+}
+// the part that prints: [x, y, w, h] of the turned photo, 0..1
+function currentCrop() {
+  const [RW, RH] = rotDims(C.rot), sc = cropScale();
+  const px = C.ux * C.iw - C.iw / 2, py = C.uy * C.ih - C.ih / 2;
+  const co = Math.cos(rad(C.rot)), si = Math.sin(rad(C.rot));
+  const qx = px * co - py * si + RW / 2, qy = px * si + py * co + RH / 2;
+  const w = Math.min(1, C.FW / sc / RW), h = Math.min(1, C.FH / sc / RH);
+  const cl = (v, m) => Math.max(0, Math.min(1 - m, v));
+  return [cl(qx / RW - w / 2, w), cl(qy / RH - h / 2, h), w, h].map((v) => Math.round(v * 1e5) / 1e5);
+}
+function cropFromSaved(crop) {
+  const [RW, RH] = rotDims(C.rot);
+  const [x, y, w, h] = crop;
+  const qx = (x + w / 2) * RW - RW / 2, qy = (y + h / 2) * RH - RH / 2;
+  const co = Math.cos(rad(-C.rot)), si = Math.sin(rad(-C.rot));
+  C.ux = (qx * co - qy * si + C.iw / 2) / C.iw; C.uy = (qx * si + qy * co + C.ih / 2) / C.ih;
+  C.z = C.FW / Math.max(1e-6, w * RW) / coverScale();
+}
 function openCrop(p) {
   C.p = p;
   const img = $("#cropImg");
   img.onload = () => {
-    C.aspect = cropAspectFor(img.naturalWidth, img.naturalHeight);
-    // the box is a share of the biggest frame that fits, so it does not depend on the screen size
-    const fw = Math.min(1, (C.aspect * img.naturalHeight) / img.naturalWidth);
-    if (p.crop) { const [x, y, w, h] = p.crop; C.z = Math.max(1 / 6, Math.min(1, w / fw || 1)); C.cx = x + w / 2; C.cy = y + h / 2; }
-    else { C.z = 1; C.cx = 0.5; C.cy = 0.5; }
-    const show = () => (img.clientWidth ? drawBox() : requestAnimationFrame(show));
-    show(); cropResult(0);
+    C.iw = img.naturalWidth || 1; C.ih = img.naturalHeight || 1;
+    Object.assign(img.style, { width: C.iw + "px", height: C.ih + "px" });
+    C.rot = normDeg(p.rotate || 0); C.z = 1; C.ux = 0.5; C.uy = 0.5;
+    const show = () => {
+      if (!$("#cropWrap").clientWidth) { requestAnimationFrame(show); return; }
+      cropLayout();
+      if (p.crop) cropFromSaved(p.crop);
+      drawBox(); cropResult(0);
+    };
+    show();
   };
   img.src = `/media/preview/${p.id}`;
 }
-function maxBox() { const img = $("#cropImg"); const W = img.clientWidth || 1, H = img.clientHeight || 1; return W / H > C.aspect ? [H * C.aspect, H] : [W, W / C.aspect]; }
-function boxRect() {
-  const img = $("#cropImg"); const W = img.clientWidth || 1, H = img.clientHeight || 1;
-  const [mw, mh] = maxBox(); const bw = mw * C.z, bh = mh * C.z;
-  let x = C.cx * W - bw / 2, y = C.cy * H - bh / 2;
-  x = Math.max(0, Math.min(x, W - bw)); y = Math.max(0, Math.min(y, H - bh));
-  C.cx = (x + bw / 2) / W; C.cy = (y + bh / 2) / H;
-  return { x, y, bw, bh, W, H };
-}
-const currentCrop = () => { const r = boxRect(); return [r.x / r.W, r.y / r.H, r.bw / r.W, r.bh / r.H]; };
 function drawBox(changed = false) {
-  const r = boxRect(); Object.assign($("#cropBox").style, { left: r.x + "px", top: r.y + "px", width: r.bw + "px", height: r.bh + "px" });
-  if (document.activeElement !== $("#cropZoom")) $("#cropZoom").value = 1 / C.z;
-  $("#cropPct").textContent = `${Math.round(100 / C.z)}%`;
-  if (changed) { ED.cropDirty = true; ED.crop = currentCrop(); cropResult(); }
+  cropClamp();
+  const sc = cropScale();
+  $("#cropImg").style.transform = `translate(${C.VW / 2}px, ${C.VH / 2}px) scale(${sc}) rotate(${C.rot}deg) translate(${-C.ux * C.iw}px, ${-C.uy * C.ih}px)`;
+  Object.assign($("#cropBox").style, { left: (C.VW - C.FW) / 2 + "px", top: (C.VH - C.FH) / 2 + "px", width: C.FW + "px", height: C.FH + "px" });
+  if (document.activeElement !== $("#cropZoom")) $("#cropZoom").value = C.z;
+  $("#cropPct").textContent = `${Math.round(100 * C.z)}%`;
+  const q = Math.round(C.rot / 90), fine = Math.round((C.rot - q * 90) * 10) / 10;
+  if (document.activeElement !== $("#cropRot")) $("#cropRot").value = fine;
+  $("#cropDeg").textContent = `${Math.round(C.rot * 10) / 10}°`;
+  if (changed) { ED.cropDirty = true; ED.crop = currentCrop(); ED.rotate = C.rot; cropResult(); }
 }
 // small finished piece with this crop, the photo's colour and its design
 function cropResult(delay = 260) {
@@ -863,6 +1023,7 @@ function cropResult(delay = 260) {
     let u = lookURL(C.p, ED.look, 420);
     if (crop) u += `&crop=${encodeURIComponent(JSON.stringify(crop))}`;
     else if (ED.cropDirty) u += "&crop=auto";
+    if (ED.cropDirty) u += `&rotate=${C.rot}`;
     const seq = (C.rseq = (C.rseq || 0) + 1);
     $("#cropSpin").hidden = false;
     const pre = new Image();
@@ -871,18 +1032,33 @@ function cropResult(delay = 260) {
     pre.src = u;
   }, delay);
 }
-function cropZoomTo(z) { C.z = Math.max(1 / 6, Math.min(1, z)); drawBox(true); }
-function cropNudge(dx, dy) {
-  const r = boxRect();
-  C.cx += (dx * r.bw * 0.08) / r.W; C.cy += (dy * r.bh * 0.08) / r.H; drawBox(true);
+function cropZoomTo(z) { C.z = z; drawBox(true); }
+function cropTurn(deg, abs = false) {
+  C.rot = normDeg(abs ? deg : C.rot + deg);
+  const was = C.aspect; cropLayout();
+  if (Math.abs(was - C.aspect) > 1e-3) C.z = Math.max(1, C.z);  // frame turned with the photo
+  drawBox(true);
 }
-$("#cropZoom").oninput = (e) => cropZoomTo(1 / +e.target.value);
+// move the photo by a distance on the screen (the photo follows the finger)
+function cropPan(dx, dy) {
+  const sc = cropScale(), co = Math.cos(rad(-C.rot)), si = Math.sin(rad(-C.rot));
+  C.ux -= (dx * co - dy * si) / sc / C.iw; C.uy -= (dx * si + dy * co) / sc / C.ih;
+  drawBox(true);
+}
+// arrows move the frame over the photo: "left" shows more of the left side
+function cropNudge(dx, dy) { cropPan(-dx * C.FW * 0.08, -dy * C.FH * 0.08); }
+$("#cropZoom").oninput = (e) => cropZoomTo(+e.target.value);
+$("#cropRot").oninput = (e) => { const q = Math.round(C.rot / 90); cropTurn(q * 90 + +e.target.value, true); };
 $("#edCrop").addEventListener("click", (e) => {
   const b = e.target.closest("[data-crop]"); if (!b) return;
   const a = b.dataset.crop;
-  if (a === "in") cropZoomTo(C.z / 1.15);
-  else if (a === "out") cropZoomTo(C.z * 1.15);
-  else if (a === "center") { C.cx = 0.5; C.cy = 0.5; drawBox(true); }
+  if (a === "in") cropZoomTo(C.z * 1.15);
+  else if (a === "out") cropZoomTo(C.z / 1.15);
+  else if (a === "center") { C.ux = 0.5; C.uy = 0.5; drawBox(true); }
+  else if (a === "rotl") cropTurn(-90);
+  else if (a === "rotr") cropTurn(90);
+  else if (a === "straight") cropTurn(Math.round(C.rot / 90) * 90, true);
+  else if (a === "reset") { C.rot = 0; C.z = 1; C.ux = 0.5; C.uy = 0.5; cropLayout(); drawBox(true); }
   else cropNudge(a === "left" ? -1 : a === "right" ? 1 : 0, a === "up" ? -1 : a === "down" ? 1 : 0);
 });
 document.addEventListener("keydown", (e) => {
@@ -890,32 +1066,48 @@ document.addEventListener("keydown", (e) => {
   if (!$("#edCrop").closest(".modal")?.classList.contains("open") || e.target.closest("input, select, textarea")) return;
   const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (k) { e.preventDefault(); e.stopPropagation(); cropNudge(...k); }
-  else if (e.key === "+" || e.key === "=") cropZoomTo(C.z / 1.15);
-  else if (e.key === "-") cropZoomTo(C.z * 1.15);
+  else if (e.key === "+" || e.key === "=") cropZoomTo(C.z * 1.15);
+  else if (e.key === "-") cropZoomTo(C.z / 1.15);
+  else if (e.key === "[") cropTurn(-1);
+  else if (e.key === "]") cropTurn(1);
+  else if (e.key === "r" || e.key === "R") cropTurn(e.shiftKey ? -90 : 90);
 }, true);
 (() => {
   let drag = null; const wrap = $("#cropWrap");
   const pts = new Map();
+  const two = () => { const [a, b] = [...pts.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), ang: Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }; };
   wrap.addEventListener("pointerdown", (e) => {
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     wrap.setPointerCapture(e.pointerId);
-    if (pts.size === 2) { const [a, b] = [...pts.values()]; drag = { pinch: Math.hypot(a.x - b.x, a.y - b.y), z: C.z }; return; }
-    drag = { x: e.clientX, y: e.clientY, cx: C.cx, cy: C.cy };
     wrap.classList.add("dragging");
+    if (pts.size === 2) { const t = two(); drag = { pinch: t, z: C.z, rot: C.rot }; return; }
+    drag = { x: e.clientX, y: e.clientY };
   });
   wrap.addEventListener("pointermove", (e) => {
     if (!drag || !pts.has(e.pointerId)) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const img = $("#cropImg");
-    if (drag.pinch && pts.size === 2) { const [a, b] = [...pts.values()]; cropZoomTo(drag.z * drag.pinch / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y))); return; }
+    if (drag.pinch && pts.size === 2) {  // pinch to zoom, turn two fingers to rotate, move both to pan
+      const t = two();
+      C.z = drag.z * t.d / Math.max(20, drag.pinch.d);
+      const turn = t.ang - drag.pinch.ang;
+      if (Math.abs(turn) > 2 || drag.turning) { drag.turning = true; C.rot = normDeg(drag.rot + turn); cropLayout(); }
+      const mdx = t.mx - (drag.mx ?? t.mx), mdy = t.my - (drag.my ?? t.my); drag.mx = t.mx; drag.my = t.my;
+      cropPan(mdx, mdy);
+      return;
+    }
     if (drag.pinch) return;
-    C.cx = drag.cx + (e.clientX - drag.x) / img.clientWidth; C.cy = drag.cy + (e.clientY - drag.y) / img.clientHeight; drawBox(true);
+    cropPan(e.clientX - drag.x, e.clientY - drag.y); drag.x = e.clientX; drag.y = e.clientY;
   });
-  const end = (e) => { pts.delete(e.pointerId); if (!pts.size) { drag = null; wrap.classList.remove("dragging"); } };
+  const end = (e) => { pts.delete(e.pointerId); if (!pts.size) { drag = null; wrap.classList.remove("dragging"); } else if (pts.size === 1) { const [p] = [...pts.values()]; drag = { x: p.x, y: p.y }; } };
   wrap.addEventListener("pointerup", end); wrap.addEventListener("pointercancel", end);
-  wrap.addEventListener("wheel", (e) => { e.preventDefault(); cropZoomTo(C.z * (e.deltaY > 0 ? 1.06 : 0.94)); }, { passive: false });
+  wrap.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    if (e.altKey || e.shiftKey) cropTurn(e.deltaY > 0 ? 1 : -1);
+    else cropZoomTo(C.z * (e.deltaY > 0 ? 0.94 : 1.06));
+  }, { passive: false });
+  window.addEventListener("resize", () => { if (C.p && !$("#edCrop").hidden) { cropLayout(); drawBox(); } });
 })();
-$("#cropAuto").onclick = () => { C.z = 1; C.cx = 0.5; C.cy = 0.5; drawBox(); ED.cropDirty = true; ED.crop = null; cropResult(0); toast("Auto crop (faces kept in the picture) will be used when you save", "info"); };
+$("#cropAuto").onclick = () => { C.z = 1; C.ux = 0.5; C.uy = 0.5; drawBox(); ED.cropDirty = true; ED.crop = null; ED.rotate = C.rot; cropResult(0); toast("Auto crop (faces kept in the picture) will be used when you save", "info"); };
 
 /* ======================= Products & sheets ======================= */
 const UNITS = { in: 1, mm: 25.4, cm: 2.54 };
@@ -926,7 +1118,19 @@ const fromU = (v) => (parseFloat(v) || 0) / UNITS[E.unit];
 
 // where the photo sits on a piece turned 90° (as the sheet prints it)
 const turnWin = ([x, y, w, h]) => [y, 1 - x - w, h, w];
-function sheetSVG(lay, { mini = false, win = null, part = null } = {}) {
+// the border line round one piece, as in imaging.draw_border_lines
+function borderSVG(x, y, pw, ph, cb, turned, unit) {
+  if (!cb || !cb.enabled) return "";
+  let sides = cb.sides || [true, true, true, true], offs = (cb.offset_in || [0, 0, 0, 0]).map(Number);
+  if (turned) { sides = [sides[1], sides[2], sides[3], sides[0]]; offs = [offs[1], offs[2], offs[3], offs[0]]; }
+  const w = Math.max(unit * 1.4, (+cb.width_mm || 0.25) / 25.4);
+  const [t, r, b, l] = offs, x0 = x - l - w / 2, x1 = x + pw + r + w / 2, y0 = y - t - w / 2, y1 = y + ph + b + w / 2;
+  const dash = cb.style === "dashed" ? `stroke-dasharray="${w * 4} ${w * 3}"` : cb.style === "dotted" ? `stroke-dasharray="${w} ${w * 1.6}"` : "";
+  const ln = (a, b2, c, d2) => `<line x1="${a}" y1="${b2}" x2="${c}" y2="${d2}" stroke="${esc(cb.color || "#7a7a7a")}" stroke-width="${w}" ${dash}/>`;
+  return (sides[0] ? ln(x0 - w / 2, y0, x1 + w / 2, y0) : "") + (sides[2] ? ln(x0 - w / 2, y1, x1 + w / 2, y1) : "")
+    + (sides[3] ? ln(x0, y0 - w / 2, x0, y1 + w / 2) : "") + (sides[1] ? ln(x1, y0 - w / 2, x1, y1 + w / 2) : "");
+}
+function sheetSVG(lay, { mini = false, win = null, part = null, border = null, turned = false } = {}) {
   if (!lay) return "";
   const [W, H] = lay.sheet_in; const [pw, ph] = lay.piece_in;
   const pad = mini ? 0.2 : Math.max(W, H) * 0.04;
@@ -938,10 +1142,11 @@ function sheetSVG(lay, { mini = false, win = null, part = null } = {}) {
     return `<rect x="${x}" y="${y}" width="${pw}" height="${ph}" rx="${r}" fill="#fff" stroke="#c9cbd6" stroke-width="${W / 500}" opacity="${faint ? 0.5 : 1}"/>
       <rect x="${x + wv[0] * pw}" y="${y + wv[1] * ph}" width="${wv[2] * pw}" height="${wv[3] * ph}" fill="url(#pg)" opacity="${op}"/>`;
   };
+  const bl = (list) => (border && border.enabled ? list.map(([x, y]) => borderSVG(x, y, pw, ph, border, turned, W / 900)).join("") : "");
   const cells = part
     ? lay.cells.map(([x, y]) => `<rect x="${x}" y="${y}" width="${pw}" height="${ph}" fill="none" stroke="#c9cbd6" stroke-width="${W / 500}" stroke-dasharray="${W / 120} ${W / 160}"/>`).join("")
-      + part.cells.map(([x, y], i) => piece(x, y, i)).join("")
-    : lay.cells.map(([x, y], i) => piece(x, y, i)).join("");
+      + part.cells.map(([x, y], i) => piece(x, y, i)).join("") + bl(part.cells)
+    : lay.cells.map(([x, y], i) => piece(x, y, i)).join("") + bl(lay.cells);
   const marg = !mini && lay.margin_in ? `<rect x="${lay.margin_in}" y="${lay.margin_in}" width="${W - 2 * lay.margin_in}" height="${H - 2 * lay.margin_in}" fill="none" stroke="#b9bdd3" stroke-width="${W / 400}" stroke-dasharray="${W / 80} ${W / 120}"/>` : "";
   return `<svg ${mini ? 'class="mini"' : ""} viewBox="${-pad} ${-pad} ${W + 2 * pad} ${H + 2 * pad}" preserveAspectRatio="xMidYMid meet">
     <defs><linearGradient id="pg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7b5cff"/><stop offset=".6" stop-color="#b444e8"/><stop offset="1" stop-color="#ff5c8a"/></linearGradient></defs>
@@ -1022,6 +1227,9 @@ function renderEditor(keepDirty = false) {
   set("p_rotate", sh.rotate !== false); set("p_sheetlabel", sh.label); set("p_mix", p.mix);
   set("p_cutstyle", sh.cut_marks ? (sh.cut_style || "edge") : "none");
   $$("#p_align button").forEach((b) => b.classList.toggle("on", b.dataset.al === (sh.align || "top")));
+  const cb = { enabled: false, sides: [true, true, true, true], offset_in: [0, 0, 0, 0], width_mm: 0.25, color: "#7a7a7a", style: "solid", ...(p.cut_border || {}) };
+  set("p_bl_on", cb.enabled); set("p_bl_w", cb.width_mm); set("p_bl_s", cb.style || "solid"); set("p_bl_c", cb.color || "#7a7a7a");
+  ["t", "r", "b", "l"].forEach((k, i) => { set("p_bl_" + k, cb.sides[i] !== false); set("p_bo_" + k, toU(+cb.offset_in[i] || 0)); });
   const fr = p.frame_in || [0, 0, 0, 0];
   set("p_ft", toU(fr[0])); set("p_fr", toU(fr[1])); set("p_fb", toU(fr[2])); set("p_fl", toU(fr[3]));
   set("p_crop", p.crop); set("p_border", toU(p.border_in || 0)); set("p_dpi", p.dpi); set("p_match", p.match_orientation);
@@ -1036,6 +1244,7 @@ function formVisibility() {
   $("#customRow").hidden = $("#p_preset").value !== "Custom";
   $("#manualRow").hidden = $("#p_layout").value !== "manual";
   $("#textRow").hidden = !$("#p_text_on").checked;
+  $("#blRow").hidden = !$("#p_bl_on").checked;
 }
 function readForm() {
   const p = E.p; const v = (id) => $("#" + id).value; const c = (id) => $("#" + id).checked;
@@ -1050,6 +1259,9 @@ function readForm() {
     rotate: c("p_rotate"), cut_marks: v("p_cutstyle") !== "none", cut_style: v("p_cutstyle") === "none" ? (p.sheet.cut_style || "edge") : v("p_cutstyle"),
     label: c("p_sheetlabel"), align: $("#p_align .on")?.dataset.al || "top" };
   p.frame_in = ["p_ft", "p_fr", "p_fb", "p_fl"].map((id) => +Math.max(0, fromU(v(id))).toFixed(4));
+  p.cut_border = { enabled: c("p_bl_on"), sides: ["t", "r", "b", "l"].map((k) => c("p_bl_" + k)),
+    offset_in: ["t", "r", "b", "l"].map((k) => +fromU(v("p_bo_" + k)).toFixed(4)),
+    width_mm: Math.max(0.05, Math.min(3, parseFloat(v("p_bl_w")) || 0.25)), color: v("p_bl_c") || "#7a7a7a", style: v("p_bl_s") || "solid" };
   p.mix = c("p_mix");
   p.crop = v("p_crop"); p.border_in = +fromU(v("p_border")).toFixed(4); p.dpi = parseInt(v("p_dpi")) || 300; p.match_orientation = c("p_match");
   p.template = v("p_template");
@@ -1082,7 +1294,7 @@ async function preview() {
     const lay = r.layout;
     E.last = r;
     const part = E.pv === "part" && r.example ? r.example : null;
-    $("#sheetSvg").outerHTML = sheetSVG(lay || { sheet_in: E.p.sheet.size_in, piece_in: [0, 0], cells: [] }, { win: r.window, part }).replace("<svg", '<svg id="sheetSvg"');
+    $("#sheetSvg").outerHTML = sheetSVG(lay || { sheet_in: E.p.sheet.size_in, piece_in: [0, 0], cells: [] }, { win: r.window, part, border: E.p.cut_border, turned: lay?.rotated && E.p.size_in[0] !== E.p.size_in[1] }).replace("<svg", '<svg id="sheetSvg"');
     $("#pieceSvg").outerHTML = pieceSVG(E.p, r.window);
     const [wx, wy, ww, wh] = r.window || [0, 0, 1, 1];
     $("#pieceTxt").textContent = `Photo ${toU(ww * E.p.size_in[0])} × ${toU(wh * E.p.size_in[1])} ${E.unit}`;
@@ -1174,6 +1386,11 @@ $("#p_align").onclick = (e) => {
   readForm(); markDirty(); preview();
 };
 $("#pvMode").onclick = (e) => { const b = e.target.closest("[data-pv]"); if (!b) return; E.pv = b.dataset.pv; $$("#pvMode button").forEach((x) => x.classList.toggle("on", x === b)); preview(); };
+$("#p_bl_same").onclick = () => {
+  const t = $("#p_bo_t").value; ["r", "b", "l"].forEach((k) => ($("#p_bo_" + k).value = t));
+  ["t", "r", "b", "l"].forEach((k) => ($("#p_bl_" + k).checked = true));
+  $("#p_bo_t").dispatchEvent(new Event("input", { bubbles: true }));
+};
 $("#frameQuick").onclick = (e) => {
   const b = e.target.closest("[data-fq]"); if (!b) return;
   readForm();
@@ -1276,10 +1493,20 @@ async function openEvents() {
   const r = await api("/api/events");
   const date = (t) => (t ? new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : "");
   $("#eventsList").innerHTML = r.events.map((e) => `
-    <div class="ecard ${e.current ? "current" : ""}">
-      <div><b style="font-size:16px">${esc(e.name)}</b> ${e.current ? '<span class="tag">open now</span>' : ""}<div class="muted small">${date(e.started)} · ${esc(e.folder)}</div></div>
+    <div class="ecard ${e.current ? "current" : ""}" data-ev="${esc(e.folder)}">
+      <div class="ev-main"><b style="font-size:16px">${esc(e.name)}</b> ${e.current ? '<span class="tag">open now</span>' : ""}
+        <div class="muted small">${date(e.started)} · ${esc(e.folder)}${e.date_text ? ` · date on prints: ${esc(e.date_text)}` : ""}</div></div>
       <div class="nums"><span><b>${num(e.photos)}</b>photos</span><span><b>${num(e.sheets)}</b>sheets</span></div>
-      ${e.current ? "" : `<button class="soft" data-folder="${esc(e.folder)}">Open this event</button>`}
+      <div class="ev-btns">
+        ${e.current ? "" : `<button class="soft" data-folder="${esc(e.folder)}">Open this event</button>`}
+        <button class="ghost" data-ev-act="edit" title="Change the name and the date printed on photos">✎ Edit</button>
+        <button class="ghost del-btn" data-ev-act="delete" title="${e.current ? "Open another event first to delete this one" : "Delete this event from the laptop"}" ${e.current ? "disabled" : ""}>🗑</button>
+      </div>
+      <form class="ev-edit" hidden>
+        <label class="field grow2"><span>Name</span><input name="name" maxlength="80" value="${esc(e.name)}" required></label>
+        <label class="field"><span>Date on the prints <i class="muted">({date})</i></span><input name="date_text" maxlength="40" value="${esc(e.date_text || "")}" placeholder="empty = today"></label>
+        <div class="ev-edit-btns"><button type="button" class="ghost" data-ev-act="cancel">Cancel</button><button class="primary">Save</button></div>
+      </form>
     </div>`).join("") || '<p class="muted">No events yet.</p>';
 }
 function busyWarning() {
@@ -1294,7 +1521,32 @@ $("#newEventBtn").onclick = async () => {
   try { $("#newEventBtn").disabled = true; await api("/api/events", { json: { name } }); location.hash = "live"; location.reload(); }
   catch (err) { toast(err.message); $("#newEventBtn").disabled = false; }
 };
+$("#eventsList").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const card = e.target.closest("[data-ev]"), f = e.target;
+  try {
+    await api("/api/events/edit", { json: { folder: card.dataset.ev, name: f.name.value.trim(), date_text: f.date_text.value.trim() } });
+    toast("Event saved", "info");
+    await openEvents();
+    if (card.classList.contains("current")) refreshState?.();
+  } catch (err) { toast(err.message); }
+});
 $("#eventsList").addEventListener("click", async (e) => {
+  const act = e.target.closest("[data-ev-act]")?.dataset.evAct;
+  if (act) {
+    const card = e.target.closest("[data-ev]"), form = card.querySelector(".ev-edit");
+    if (act === "edit") { form.hidden = !form.hidden; if (!form.hidden) form.name.focus(); }
+    else if (act === "cancel") form.hidden = true;
+    else if (act === "delete") {
+      const name = card.querySelector("b").textContent;
+      const typed = prompt(`Delete the event "${name}" from this laptop?\n\nIts photos, sheets, PDFs and sales are removed for good (photos still on the camera card or phones stay there).\n\nType DELETE to confirm:`);
+      if (typed === null) return;
+      if (typed.trim().toUpperCase() !== "DELETE") { toast("Not deleted: type DELETE to confirm", "info"); return; }
+      try { await api("/api/events/delete", { json: { folder: card.dataset.ev, confirm: "DELETE" } }); M.out?.(card); setTimeout(openEvents, 300); toast(`Event "${name}" deleted`, "info"); }
+      catch (err) { toast(err.message); }
+    }
+    return;
+  }
   const b = e.target.closest("[data-folder]"); if (!b) return;
   if (!confirm(`Open this event?${busyWarning()}`)) return;
   try { b.disabled = true; await api("/api/events/switch", { json: { folder: b.dataset.folder } }); location.hash = "live"; location.reload(); }
@@ -1508,12 +1760,14 @@ const DZ = { cat: null, size: "", filter: "all", ver: 1 };
 const fontFam = (id) => `dmf-${String(id).replace(/[^a-z0-9]/gi, "_")}`;
 async function loadDesigns(force = false) {
   if (DZ.cat && !force) return DZ.cat;
-  DZ.cat = await api("/api/designs"); DZ.ver++;
+  setDesignCat(await api("/api/designs")); DZ.ver++;
   let st = $("#dzFontCss"); if (!st) { st = document.createElement("style"); st.id = "dzFontCss"; document.head.appendChild(st); }
   st.textContent = DZ.cat.fonts.map((f) => `@font-face{font-family:"${fontFam(f.id)}";src:url("/api/fonts/${encodeURIComponent(f.id)}");font-display:swap}`).join("\n");
   return DZ.cat;
 }
-const designById = (id) => DZ.cat?.designs.find((d) => d.id === id);
+// a photo's own studio design is hidden from the lists but still found by id
+function setDesignCat(cat) { const all = cat.all || cat.designs || []; DZ.cat = { ...cat, all, designs: all.filter((d) => !d.hidden) }; }
+const designById = (id) => (DZ.cat?.all || DZ.cat?.designs || []).find((d) => d.id === id);
 const designName = (id) => (!id || id === "none" ? "No design" : designById(id)?.name || id);
 const thumbURL = (id, prod, px = 360) => `/api/designs/${encodeURIComponent(id)}/thumb.jpg?product=${encodeURIComponent(prod || "")}&px=${px}&k=${DZ.ver}`;
 const pieceRatio = (pid) => { const p = products()[pid]; return p ? p.size_in[0] / p.size_in[1] : 1; };
@@ -1524,8 +1778,16 @@ async function openDesigns() {
   const prods = products();
   if (!DZ.size || !prods[DZ.size]) DZ.size = S.settings.config.active_product;
   $("#dzSize").innerHTML = Object.entries(prods).map(([k, v]) => `<option value="${esc(k)}" ${k === DZ.size ? "selected" : ""}>${esc(v.label)}</option>`).join("");
-  renderDesignUses(); renderDesignGrid(); renderFonts();
+  renderDesignUses(); renderDesignGrid(); renderFonts(); renderStudioPhotos();
 }
+// Designs page: open a live photo in the studio
+function renderStudioPhotos() {
+  const list = [...S.photos.values()].filter((p) => p.orig_path && p.status !== "rejected").sort((a, b) => b.id - a.id).slice(0, 18);
+  $("#dzPhotos").innerHTML = list.length ? list.map((p) => `<button class="dz-ph" data-studio="${p.id}" title="Open photo #${p.id} in the studio">
+      <img loading="lazy" src="/media/thumb/${p.id}?v=${p._v || 0}" alt=""><span>#${p.id}${String(p.design || "").startsWith("ph-") ? " ✦" : ""}</span></button>`).join("")
+    : '<p class="muted small">No photos yet. Photos from the camera and phones show here.</p>';
+}
+$("#dzPhotos").onclick = (e) => { const b = e.target.closest("[data-studio]"); if (b) openPhotoStudio(+b.dataset.studio); };
 function designOptions(sel, { none = "No design" } = {}) {
   return `<option value="" ${!sel ? "selected" : ""}>${esc(none)}</option>` + DZ.cat.designs.map((d) => `<option value="${esc(d.id)}" ${d.id === sel ? "selected" : ""}>${esc(d.name)}${d.builtin ? "" : " (mine)"}</option>`).join("");
 }
@@ -1806,7 +2068,7 @@ function connect() {
     else if (m.type === "update") renderUpdate(m.update);
     else if (m.type === "settings") { S.settings = m.settings; refreshState(); }
     else if (m.type === "internet") { if (S.state) S.state.internet = m.internet; renderInternet(m.internet); }
-    else if (m.type === "designs") { if (DZ.cat) { DZ.cat = { ...DZ.cat, ...m }; DZ.ver++; if (S.page === "designs") renderDesignGrid(); } }
+    else if (m.type === "designs") { if (DZ.cat) { setDesignCat({ ...DZ.cat, ...m, all: m.designs }); DZ.ver++; if (S.page === "designs") { renderDesignGrid(); renderStudioPhotos(); } } }
     else if (m.type === "event_switched") location.reload();
   };
 }

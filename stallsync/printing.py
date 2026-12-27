@@ -126,6 +126,29 @@ class WindowsBackend:
 
     def __init__(self) -> None:
         import win32print  # noqa: F401  (fail early if pywin32 is missing)
+        self._dm_cache: dict = {}  # driver settings per printer/paper/options: asking the driver
+        # again for every sheet can take seconds with some photo printer drivers
+
+    def devmode(self, name: str, paper: dict | None, options: dict | None):
+        import json
+        import time as _t
+
+        key = json.dumps([name, paper, options], sort_keys=True, default=str)
+        hit = self._dm_cache.get(key)
+        if hit and _t.time() - hit[1] < 600:
+            return hit[0]
+        dm = self._devmode(name, paper, options)
+        if len(self._dm_cache) > 40:
+            self._dm_cache.clear()
+        self._dm_cache[key] = (dm, _t.time())
+        return dm
+
+    def warm_up(self, name: str, paper: dict | None, options: dict | None) -> None:
+        """Ask the driver once in the background so the first sheet goes out quickly."""
+        try:
+            self.devmode(name or self.default_printer(), paper, options)
+        except Exception as e:  # noqa: BLE001
+            log.info("warm-up %s: %s", name, e)
 
     def list_printers(self) -> list[str]:
         import win32print
@@ -154,7 +177,7 @@ class WindowsBackend:
             finally:
                 win32print.ClosePrinter(h)
         except Exception as e:  # noqa: BLE001
-            return False, f"{name}: {e}"
+            return False, f"{name}: cannot open the printer ({e})"
         st = info.get("Status", 0)
         words = [w for f, w in self._FLAGS.items() if st & f]
         jobs = info.get("cJobs", 0)
@@ -282,7 +305,7 @@ class WindowsBackend:
         hdc = None
         try:
             try:
-                dm = self._devmode(name, paper, options)
+                dm = self.devmode(name, paper, options)
                 hdc = win32ui.CreateDCFromHandle(win32gui.CreateDC("WINSPOOL", name, dm))
             except Exception as e:  # noqa: BLE001  (driver refused the paper size: use its defaults)
                 log.warning("%s: could not set paper size (%s), using the driver's paper", name, e)

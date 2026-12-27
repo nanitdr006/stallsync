@@ -290,6 +290,7 @@ def clean_design(d: dict) -> dict:
         "texts": [],
         "overlay": str(d.get("overlay") or "")[:120],
         "customer": d.get("customer", True) is not False,  # customers may choose it on their phone
+        "hidden": bool(d.get("hidden")),  # one photo's own design made in the studio: not in the lists
     }
     for item in (d.get("decor") or [])[:40]:
         if isinstance(item, dict) and item.get("type") in DECOR_TYPES:
@@ -1011,13 +1012,26 @@ def element_keys(design: dict) -> list[str]:
     return keys
 
 
-def _fit_photo_for(design: dict, size: tuple[int, int], photo: Image.Image | None) -> Image.Image:
-    from .imaging import crop_box
+def _fit_photo_for(design: dict, size: tuple[int, int], photo: Image.Image | None, edit: dict | None = None) -> Image.Image:
+    """The photo cut to the design's photo window. edit (studio, one live photo): its "rotate"
+    (degrees), "crop" ([x, y, w, h] of the turned photo) and colour "look"."""
+    from . import imaging
 
     x0, y0, x1, y1 = photo_box_px(design, size)
     src = photo if photo is not None else sample_photo()
-    box = crop_box(src.width, src.height, (x1 - x0) / (y1 - y0), (0.5, 0.45))
-    return src.crop(box).resize((x1 - x0, y1 - y0), Image.LANCZOS)
+    win = (max(1, x1 - x0), max(1, y1 - y0))
+    edit = edit or {}
+    if photo is not None and (edit.get("rotate") or edit.get("crop") or edit.get("look")):
+        rot = imaging.clean_rotate(edit.get("rotate"))
+        before = src.size
+        src = imaging.rotate_image(src, rot)
+        turned = (before[0], before[1], rot) if rot and abs(rot / 90 - round(rot / 90)) > 1e-3 else None
+        out = imaging.fit_photo(src, win, "center", edit.get("crop"), "#ffffff", turned)
+        if edit.get("look"):
+            out = imaging.adjust(out, edit["look"])
+        return out
+    box = imaging.crop_box(src.width, src.height, win[0] / win[1], (0.5, 0.45))
+    return src.crop(box).resize(win, Image.LANCZOS)
 
 
 def preview_size(piece_in: tuple[float, float], max_px: int) -> tuple[int, int]:
@@ -1027,10 +1041,10 @@ def preview_size(piece_in: tuple[float, float], max_px: int) -> tuple[int, int]:
 
 
 def part_png(design: dict, piece_in, photo: Image.Image | None = None, values: dict | None = None,
-             max_px: int = 700, key: str = "photo") -> bytes:
+             max_px: int = 700, key: str = "photo", edit: dict | None = None) -> bytes:
     """One element alone on a see-through piece (PNG), for dragging it in the editor."""
     size = preview_size(piece_in, max_px)
-    ph = _fit_photo_for(design, size, photo) if key == "photo" else None
+    ph = _fit_photo_for(design, size, photo, edit) if key == "photo" else None
     out = render(design, ph, size, values or {}, preview=True, only=key)
     buf = io.BytesIO()
     out.save(buf, "PNG", compress_level=1)
@@ -1079,12 +1093,13 @@ _thumb_cache: dict[str, bytes] = {}
 
 
 def preview_jpeg(design: dict, piece_in: tuple[float, float], photo: Image.Image | None = None,
-                 values: dict | None = None, max_px: int = 600, quality: int = 85, skip: str | None = None) -> bytes:
+                 values: dict | None = None, max_px: int = 600, quality: int = 85, skip: str | None = None,
+                 edit: dict | None = None) -> bytes:
     """Small JPEG of the design on one piece (with the sample photo when none is given).
     skip leaves out one element (the one being dragged in the editor)."""
 
     size = preview_size(piece_in, max_px)
-    ph = _fit_photo_for(design, size, photo)
+    ph = _fit_photo_for(design, size, photo, edit)
     out = render(design, ph, size, values or {}, preview=True, skip=skip)
     buf = io.BytesIO()
     out.save(buf, "JPEG", quality=quality)

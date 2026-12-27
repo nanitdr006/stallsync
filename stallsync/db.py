@@ -67,10 +67,14 @@ class DB:
                 self.conn.execute("ALTER TABLE jobs ADD COLUMN printer TEXT")
             if "deleted" not in cols:  # v3.7: printed sheets can be taken off the list (sales keep them)
                 self.conn.execute("ALTER TABLE jobs ADD COLUMN deleted INTEGER DEFAULT 0")
+            for col, kind in (("boxes", "TEXT"), ("reprint_of", "INTEGER")):
+                if col not in cols:  # v3.8: pieces placed by hand on the sheet; reprints
+                    self.conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {kind}")
             pcols = {r[1] for r in self.conn.execute("PRAGMA table_info(photos)")}
             if "adjust" not in pcols:  # v3.1: colour look per photo
                 self.conn.execute("ALTER TABLE photos ADD COLUMN adjust TEXT")
-            for col, kind in (("design", "TEXT"), ("texts", "TEXT"), ("name", "TEXT"), ("wanted", "INTEGER")):
+            for col, kind in (("design", "TEXT"), ("texts", "TEXT"), ("name", "TEXT"), ("wanted", "INTEGER"),
+                              ("rotate", "REAL")):  # v3.8: photo turned in the crop window
                 if col not in pcols:  # v3.3: designs and customer orders
                     self.conn.execute(f"ALTER TABLE photos ADD COLUMN {col} {kind}")
         if self.meta("event_start") is None:
@@ -158,17 +162,27 @@ class DB:
         return self.q("SELECT * FROM devices ORDER BY last_seen DESC")
 
     # ---- jobs --------------------------------------------------------
-    def add_job(self, product: str, photo_ids: list[int]) -> int:
+    def add_job(self, product: str, photo_ids: list[int], boxes: list | None = None,
+                reprint_of: int | None = None) -> int:
+        """boxes: where each piece goes on the sheet ([x, y, w, h] inches, same order as photo_ids),
+        or None for the size's normal arrangement."""
         return self.x(
-            "INSERT INTO jobs(product, photo_ids, status, created) VALUES(?, ?, 'pending', ?)",
-            (product, json.dumps(photo_ids), time.time()),
+            "INSERT INTO jobs(product, photo_ids, status, created, boxes, reprint_of) VALUES(?, ?, 'pending', ?, ?, ?)",
+            (product, json.dumps(photo_ids), time.time(), json.dumps(boxes) if boxes else None, reprint_of),
         )
+
+    @staticmethod
+    def _job_row(r: dict) -> dict:
+        r["photo_ids"] = json.loads(r["photo_ids"])
+        try:
+            r["boxes"] = json.loads(r["boxes"]) if r.get("boxes") else None
+        except ValueError:
+            r["boxes"] = None
+        return r
 
     def job(self, jid: int) -> dict | None:
         r = self.one("SELECT * FROM jobs WHERE id=?", (jid,))
-        if r:
-            r["photo_ids"] = json.loads(r["photo_ids"])
-        return r
+        return self._job_row(r) if r else None
 
     def update_job(self, jid: int, **fields) -> None:
         cols = ", ".join(f"{k}=?" for k in fields)
@@ -182,9 +196,7 @@ class DB:
             rows = self.q(f"SELECT * FROM jobs WHERE status=?{hide} ORDER BY id DESC LIMIT ?", (status, limit))
         else:
             rows = self.q(f"SELECT * FROM jobs WHERE 1=1{hide} ORDER BY id DESC LIMIT ?", (limit,))
-        for r in rows:
-            r["photo_ids"] = json.loads(r["photo_ids"])
-        return rows
+        return [self._job_row(r) for r in rows]
 
     def stats(self) -> dict:
         s = self.one(

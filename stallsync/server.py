@@ -24,7 +24,7 @@ from .config import CROP_MODES, PRESETS, ConfigError, normalize_product, product
 from .layout import compute_layout, mixed_sheet_in, place_cells, preset_list
 from .printqueue import MIX, MIXED_LABEL
 from .ingest import safe_name
-from .report import build_report, list_events, report_csv
+from .report import build_report, list_events, report_csv, set_event_meta
 
 log = logging.getLogger("stallsync.server")
 
@@ -444,7 +444,7 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
 
     @app.get("/api/photos/{pid}/look.jpg")
     async def photo_look(pid: int, adj: str = "", size: int = 640, design: str | None = None, texts: str = "",
-                         name: str | None = None, crop: str = ""):
+                         name: str | None = None, crop: str = "", rotate: str = ""):
         """The finished piece with a colour look applied (small; for the photo editor)."""
         import json as _json
 
@@ -484,10 +484,16 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
                 manual = c
             except (ValueError, TypeError):
                 raise HTTPException(400, "bad crop")
+        turn = p.get("rotate") or 0
+        if rotate != "":
+            try:
+                turn = float(rotate)
+            except ValueError:
+                raise HTTPException(400, "bad rotate")
 
         def render() -> bytes:
             img = imaging.process_photo(Path(p["orig_path"]), small, look, cfg.get("event", {}),
-                                        cfg.path.resolve().parent, manual_crop=manual, design=dz,
+                                        cfg.path.resolve().parent, manual_crop=manual, design=dz, rotate=turn,
                                         values={"name": q.get("name") or "", "texts": q.get("texts") or {}})
             buf = io.BytesIO()
             img.save(buf, "JPEG", quality=85)
@@ -535,6 +541,8 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
                     raise HTTPException(400, "crop must be [x, y, w, h] between 0 and 1")
                 crop = [float(v) for v in crop]
             hub.db.update_photo(photos[0]["id"], crop=crop)
+        if "rotate" in body and len(photos) == 1:  # turned in the crop window
+            hub.db.update_photo(photos[0]["id"], rotate=imaging.clean_rotate(body.get("rotate")))
         extra = {}
         if "design" in body:
             extra["design"] = clean_design_id(body.get("design"))
@@ -609,7 +617,9 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         q = hub.queue
         if action == "flush":
             b = body or {}
-            q.flush(b.get("product"), None if b.get("sheet") is None else int(b["sheet"]))
+            if q.paused:  # pressing Print means "print now": a paused queue would hold the sheet back
+                q.resume()
+            await run_in_threadpool(q.flush, b.get("product"), None if b.get("sheet") is None else int(b["sheet"]))
         elif action == "pause":
             q.pause()
         elif action == "resume":
@@ -640,6 +650,45 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         await run_in_threadpool(hub.queue.clear_sheet, str(body.get("product", "")), None if sheet is None else int(sheet))
         return hub.queue.state()
 
+    @app.post("/api/sheet/move")
+    async def sheet_move(body: dict):
+        """Put a piece of a waiting sheet anywhere on the paper (x, y in inches from the top left)."""
+        key = str(body.get("product", ""))
+        if not queue_key_ok(key):
+            raise HTTPException(404)
+        try:
+            ok = hub.queue.move_piece(key, int(body.get("sheet", 0)), int(body["slot"]), float(body["x"]), float(body["y"]))
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(400, "slot, x and y are needed")
+        if not ok:
+            raise HTTPException(409, "that piece is not on the sheet any more")
+        return hub.queue.state()
+
+    @app.post("/api/sheet/nudge")
+    async def sheet_nudge(body: dict):
+        """Arrows: move one piece (slot) or every piece of the sheet by dx, dy inches."""
+        key = str(body.get("product", ""))
+        if not queue_key_ok(key):
+            raise HTTPException(404)
+        slot = body.get("slot")
+        try:
+            ok = hub.queue.nudge_pieces(key, int(body.get("sheet", 0)), float(body.get("dx", 0)), float(body.get("dy", 0)),
+                                        None if slot is None else int(slot))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "bad move")
+        if not ok:
+            raise HTTPException(409, "nothing to move on this sheet")
+        return hub.queue.state()
+
+    @app.post("/api/sheet/reset_places")
+    async def sheet_reset_places(body: dict):
+        key = str(body.get("product", ""))
+        if not queue_key_ok(key):
+            raise HTTPException(404)
+        sheet = body.get("sheet")
+        hub.queue.reset_places(key, None if sheet is None else int(sheet))
+        return hub.queue.state()
+
     @app.post("/api/printer/{action}")
     async def printer_action(action: str, body: dict):
         name = str(body.get("name", ""))
@@ -662,6 +711,14 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         elif action == "delete":
             if not await run_in_threadpool(hub.queue.delete_job, jid):
                 raise HTTPException(409, "Only printed, cancelled or failed sheets can be deleted. Cancel it first.")
+        elif action == "reprint":  # the same sheet again (not counted again in sales)
+            try:
+                new = await run_in_threadpool(hub.queue.reprint, jid)
+            except ValueError as e:
+                raise HTTPException(409, str(e))
+            if new is None:
+                raise HTTPException(404, "sheet not found")
+            return {"ok": True, "id": new}
         else:
             raise HTTPException(404)
         return {"ok": True}
@@ -950,6 +1007,52 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         await run_in_threadpool(hub.switch_event, folder, None)
         return {"ok": True}
 
+    def event_folder(body: dict) -> Path:
+        name = Path(str(body.get("folder", ""))).name  # a folder name only, never a path
+        folder = hub.events_root() / name
+        if not name or name in (".", "..") or not (folder / "stallsync.db").is_file():
+            raise HTTPException(404, "event not found")
+        return folder
+
+    @app.post("/api/events/edit")
+    async def edit_event(body: dict):
+        """Rename an event and change the date printed on its photos ({date})."""
+        folder = event_folder(body)
+        name = str(body.get("name", "")).strip()[:80]
+        if not name:
+            raise HTTPException(400, "Type a name for the event")
+        date_text = str(body.get("date_text", "") or "").strip()[:40]
+        if folder.resolve() == cfg.event_dir().resolve():
+            await run_in_threadpool(cfg.update, {"event": {"name": name, "date_text": date_text}})
+            hub.db.set_meta("event_name", name)
+            hub.db.set_meta("event_date", date_text)
+            bus.publish("settings", settings=settings_payload())
+            bus.publish("event_switched", event=cfg.get("event"))
+        else:
+            await run_in_threadpool(set_event_meta, folder / "stallsync.db", {"event_name": name, "event_date": date_text})
+        return {"ok": True}
+
+    @app.post("/api/events/delete")
+    async def delete_event(body: dict):
+        """Delete an event that is not open: its photos, sheets and sales on this laptop."""
+        folder = event_folder(body)
+        if folder.resolve() == cfg.event_dir().resolve():
+            raise HTTPException(409, "This event is open now. Open another event first, then delete this one.")
+        if body.get("confirm") != "DELETE":
+            raise HTTPException(400, "Type DELETE to confirm")
+        root = hub.events_root().resolve()
+        if folder.resolve().parent != root:
+            raise HTTPException(400, "not an event folder")
+
+        def remove() -> None:
+            shutil.rmtree(folder)
+
+        try:
+            await run_in_threadpool(remove)
+        except OSError as e:
+            raise HTTPException(409, f"Some files could not be deleted (open in another program?): {e}")
+        return {"ok": True}
+
     # ---- report -----------------------------------------------------------
     @app.get("/api/report")
     async def report():
@@ -971,7 +1074,10 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
 
     # ---- designs, fonts and pictures ------------------------------------
     def design_catalog() -> dict:
-        return {"designs": designs.list_designs(), "fonts": designs.font_list(), "assets": designs.asset_list(),
+        # a photo's own studio design is listed only in its own event (so the editor can show it)
+        mine = f"ph-{event_tag()}-"
+        listed = [d for d in designs.list_designs() if not d.get("hidden") or d["id"].startswith(mine)]
+        return {"designs": listed, "fonts": designs.font_list(), "assets": designs.asset_list(),
                 "decor_types": list(designs.DECOR_TYPES)}
 
     def piece_in(product_id: str | None) -> tuple[float, float]:
@@ -1017,28 +1123,26 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
                 n += 1
         return n
 
-    @app.post("/api/designs/preview.jpg")
-    async def designs_preview(body: dict):
-        """Live preview while editing: the design on one piece, with a photo or the sample picture."""
-        d = designs.clean_design(body.get("design") or {})
-        size = piece_in(body.get("product"))
-        photo = None
-        pid = body.get("photo_id")
-        if pid:
-            p = hub.db.photo(int(pid))
-            src = p and (p.get("orig_path"))
-            if src and Path(src).exists():
-                photo = await run_in_threadpool(imaging.open_oriented, Path(src), 1400)
-        values = {"name": str(body.get("name") or ""), "texts": clean_texts(body.get("texts") or {}),
-                  "event": cfg.get("event.name") or "", "date": cfg.get("event.date_text") or ""}
-        mx = max(200, min(int(body.get("max_px") or 700), 1400))
-        skip = str(body.get("skip") or "") or None
-        data = await run_in_threadpool(designs.preview_jpeg, d, size, photo, values, mx, 85, skip)
-        return Response(data, media_type="image/jpeg", headers=NO_CACHE)
+    def studio_edit(body: dict) -> dict | None:
+        """A live photo edited in the studio: turn, crop and colour sent with the preview."""
+        if not body.get("photo_id") or not any(k in body for k in ("rotate", "crop", "adjust")):
+            return None
+        crop = body.get("crop")
+        if crop is not None:
+            try:
+                crop = [float(v) for v in crop]
+            except (TypeError, ValueError):
+                raise HTTPException(400, "bad crop")
+            if len(crop) != 4 or any(not (0 <= v <= 1.0001) for v in crop) or min(crop[2], crop[3]) <= 0:
+                raise HTTPException(400, "crop must be [x, y, w, h] between 0 and 1")
+        return {"rotate": imaging.clean_rotate(body.get("rotate")), "crop": crop,
+                "look": imaging.clean_adjust(body.get("adjust")) if body.get("adjust") else None}
 
     async def editor_inputs(body: dict):
         d = designs.clean_design(body.get("design") or {})
         size = piece_in(body.get("product"))
+        if body.get("swap"):  # the piece turned to match a landscape photo
+            size = (size[1], size[0])
         photo = None
         pid = body.get("photo_id")
         if pid:
@@ -1046,9 +1150,47 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
             src = p and (p.get("orig_path"))
             if src and Path(src).exists():
                 photo = await run_in_threadpool(imaging.open_oriented, Path(src), 1400)
-        values = {"name": str(body.get("name") or ""), "texts": clean_texts(body.get("texts") or {}),
+        p = hub.db.photo(int(pid)) if pid else None
+        values = {"name": str(body.get("name") if body.get("name") is not None else (p or {}).get("name") or ""),
+                  "texts": clean_texts(body.get("texts") or (p or {}).get("texts") or {}),
                   "event": cfg.get("event.name") or "", "date": cfg.get("event.date_text") or ""}
         return d, size, photo, values
+
+    @app.post("/api/designs/preview.jpg")
+    async def designs_preview(body: dict):
+        """Live preview while editing: the design on one piece, with a photo or the sample picture."""
+        d, size, photo, values = await editor_inputs(body)
+        mx = max(200, min(int(body.get("max_px") or 700), 1400))
+        skip = str(body.get("skip") or "") or None
+        data = await run_in_threadpool(designs.preview_jpeg, d, size, photo, values, mx, 85, skip, studio_edit(body))
+        return Response(data, media_type="image/jpeg", headers=NO_CACHE)
+
+    def event_tag() -> str:
+        return hashlib.sha1(cfg.event_dir().name.encode("utf-8")).hexdigest()[:6]
+
+    @app.post("/api/photos/{pid}/studio")
+    async def photo_studio_save(pid: int, body: dict):
+        """Done in the studio: the photo gets its own design (frame, words, stickers) plus the turn,
+        crop and colour made there, and goes back to Live photos (optionally onto the sheet)."""
+        p = need_photo(pid)
+        d = dict(body.get("design") or {})
+        d.update({"id": f"ph-{event_tag()}-{pid}", "name": f"Photo #{pid}", "hidden": True, "customer": False})
+        saved = await run_in_threadpool(designs.save_design, d)
+        fields = {"design": saved["id"], "rotate": imaging.clean_rotate(body.get("rotate"))}
+        edit = studio_edit({**body, "photo_id": pid}) or {}
+        fields["crop"] = edit.get("crop")
+        if "adjust" in body:
+            fields["adjust"] = imaging.clean_adjust(body.get("adjust"))
+        if "texts" in body:
+            fields["texts"] = clean_texts(body.get("texts"))
+        if "name" in body:
+            fields["name"] = str(body.get("name") or "")[:60]
+        if p["status"] == "error":
+            fields["status"] = "ready"
+        hub.db.update_photo(pid, **fields)
+        bus.publish("designs", **design_catalog())
+        hub.ingestor.reprocess(pid, print_copies=max(0, min(50, int(body.get("print_copies", 0) or 0))))
+        return {"ok": True, "design": saved["id"]}
 
     @app.get("/api/designs/doodle/{kind}.png")
     async def designs_doodle(kind: str):
@@ -1065,7 +1207,7 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         if key not in designs.element_keys(d):
             raise HTTPException(404, "no such element")
         mx = max(200, min(int(body.get("max_px") or 700), 1400))
-        data = await run_in_threadpool(designs.part_png, d, size, photo, values, mx, key)
+        data = await run_in_threadpool(designs.part_png, d, size, photo, values, mx, key, studio_edit(body))
         return Response(data, media_type="image/png", headers=NO_CACHE)
 
     @app.post("/api/designs/boxes")
@@ -1185,7 +1327,7 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         allowed = cfg.get("customer.designs") or []
         out = []
         for d in designs.list_designs():
-            if (allowed and d["id"] not in allowed) or (not allowed and not d.get("customer", True)):
+            if d.get("hidden") or (allowed and d["id"] not in allowed) or (not allowed and not d.get("customer", True)):
                 continue
             out.append({"id": d["id"], "name": d["name"], "tags": d.get("tags", []),
                         "texts": [{"id": t["id"], "label": t["label"], "placeholder": t["placeholder"],

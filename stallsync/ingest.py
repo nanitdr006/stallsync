@@ -151,7 +151,7 @@ class Ingestor:
             self.bus.publish("photo", photo=self.db.photo(pid))
         img = imaging.process_photo(
             Path(photo["orig_path"]), product, self.look_for(photo), self.cfg.get("event", {}),
-            self.cfg.path.resolve().parent, manual_crop=photo.get("crop"),
+            self.cfg.path.resolve().parent, manual_crop=photo.get("crop"), rotate=photo.get("rotate") or 0,
             design=self.design_for(photo, product), values={"name": photo.get("name") or "", "texts": photo.get("texts") or {}},
         )
         processed = self.dirs["processed"] / f"{pid:05d}.jpg"

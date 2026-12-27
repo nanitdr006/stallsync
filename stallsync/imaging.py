@@ -129,9 +129,53 @@ def crop_box(img_w: int, img_h: int, ratio: float, center: tuple[float, float] =
     return cx, cy, cx + cw, cy + ch
 
 
-def fit_photo(im: Image.Image, size: tuple[int, int], mode: str, manual: list | None, bg: str) -> Image.Image:
+def clean_rotate(deg) -> float:
+    """A turn in degrees (clockwise), in -180..180."""
+    try:
+        d = float(deg or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if d != d:  # NaN
+        return 0.0
+    d = ((d + 180) % 360) - 180
+    return round(d, 2)
+
+
+def rotate_image(im: Image.Image, deg: float) -> Image.Image:
+    """The photo turned clockwise; the corners a slight turn uncovers are white."""
+    d = clean_rotate(deg)
+    if abs(d) < 0.01:
+        return im
+    quarter = round(d / 90)
+    if abs(d - quarter * 90) < 0.01:  # exact quarter turns: lossless and fast
+        return {1: im.transpose(Image.ROTATE_270), -1: im.transpose(Image.ROTATE_90),
+                2: im.transpose(Image.ROTATE_180), -2: im.transpose(Image.ROTATE_180)}.get(quarter, im)
+    return im.rotate(-d, resample=Image.BICUBIC, expand=True, fillcolor=(255, 255, 255))
+
+
+def turned_safe_box(W: int, H: int, iw: int, ih: int, deg: float, ratio: float) -> tuple[int, int, int, int]:
+    """Biggest centred box of this shape inside a photo (iw x ih) turned by deg, in the turned
+    picture (W x H): no white corners."""
+    import math
+
+    a = math.radians(abs(clean_rotate(deg)) % 180)
+    c, s = abs(math.cos(a)), abs(math.sin(a))
+    # a w x h box turned back must fit in the photo: w*c + h*s <= iw and w*s + h*c <= ih, h = w / ratio
+    w = min(iw / max(1e-6, c + s / ratio), ih / max(1e-6, s + c / ratio))
+    h = w / ratio
+    x, y = (W - w) / 2, (H - h) / 2
+    return int(round(x)), int(round(y)), int(round(x + w)), int(round(y + h))
+
+
+def fit_photo(im: Image.Image, size: tuple[int, int], mode: str, manual: list | None, bg: str,
+              turned: tuple[int, int, float] | None = None) -> Image.Image:
+    """turned: (width, height, degrees) of the photo before a slight turn, so an automatic crop
+    stays inside the photo."""
     tw, th = size
     ratio = tw / th
+    if not manual and turned and mode != "fit":
+        box = turned_safe_box(im.width, im.height, turned[0], turned[1], turned[2], ratio)
+        return im.crop(box).resize(size, Image.LANCZOS)
     if manual:
         x, y, w, h = manual
         W, H = im.size
@@ -250,12 +294,23 @@ def draw_text(canvas: Image.Image, text: str, area: list, size_pt: float, dpi: i
 # ---------------------------------------------------------------------------
 def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Path,
                   manual_crop: list | None = None, design: dict | None = None,
-                  values: dict | None = None) -> Image.Image:
-    """Return the finished print-ready image for one piece (magnet / photo)."""
+                  values: dict | None = None, rotate: float = 0) -> Image.Image:
+    """Return the finished print-ready image for one piece (magnet / photo).
+    rotate: the photo is turned first (clockwise degrees); manual_crop is a part of the turned photo."""
     pw, ph = (inches_to_px(v, product["dpi"]) for v in product["size_in"])
     # fast reduced JPEG decoding only when the photo has far more pixels than the print needs;
-    # a manual crop (zoom) decodes the full photo so no detail is lost
-    im = open_oriented(src, need_px=None if manual_crop else 2 * max(pw, ph))
+    # a zoomed-in crop asks for as many more pixels as it zooms, so no detail is lost
+    need = 2 * max(pw, ph)
+    if manual_crop:
+        need = int(need / max(0.02, min(float(manual_crop[2]), float(manual_crop[3]))))
+    im = open_oriented(src, need_px=need)
+    rotate = clean_rotate(rotate)
+    turned = None
+    if rotate:
+        before = im.size
+        im = rotate_image(im, rotate)
+        if abs(rotate / 90 - round(rotate / 90)) > 1e-3:
+            turned = (before[0], before[1], rotate)
 
     if design:  # a design draws the frame, texts and decorations around the photo
         from . import designs
@@ -263,7 +318,7 @@ def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Pa
         if product.get("match_orientation") and pw != ph and (im.width > im.height) != (pw > ph):
             pw, ph = ph, pw
         x0, y0, x1, y1 = designs.photo_box_px(design, (pw, ph))
-        photo = fit_photo(im, (x1 - x0, y1 - y0), product.get("crop", "center"), manual_crop, product.get("fit_background"))
+        photo = fit_photo(im, (x1 - x0, y1 - y0), product.get("crop", "center"), manual_crop, product.get("fit_background"), turned)
         photo = adjust(photo, adj)
         vals = {"event": event.get("name", ""), "date": event.get("date_text") or ""}
         vals.update(values or {})
@@ -283,7 +338,7 @@ def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Pa
     box = photo_window(product, pw, ph)
     size = (max(1, box[2] - box[0]), max(1, box[3] - box[1]))
 
-    photo = fit_photo(im, size, product.get("crop", "center"), manual_crop, product.get("fit_background"))
+    photo = fit_photo(im, size, product.get("crop", "center"), manual_crop, product.get("fit_background"), turned)
     photo = adjust(photo, adj)
     canvas.paste(photo, box[:2])
 
@@ -519,6 +574,53 @@ def draw_cut_lines(sheet: Image.Image, boxes: list[tuple[int, int, int, int]], s
             d.rectangle([a, b, c, e], outline=(170, 170, 170), width=thin)
 
 
+def border_active(spec: dict | None) -> bool:
+    return bool(spec and spec.get("enabled") and any((spec.get("sides") or [True] * 4)[:4]))
+
+
+def draw_border_lines(sheet: Image.Image, boxes: list, specs: list, dpi: int, turned: list | None = None) -> None:
+    """A line round each piece to cut on. specs[i] is the piece's "cut_border" setting; its sides and
+    distances are for the piece as it looks (top, right, bottom, left), so a piece turned on the
+    sheet (turned[i]) gets them turned too."""
+    d = ImageDraw.Draw(sheet)
+    for i, (x0, y0, x1, y1) in enumerate(boxes):
+        spec = specs[i] if i < len(specs) else None
+        if not border_active(spec):
+            continue
+        sides = [bool(v) for v in (list(spec.get("sides") or [True] * 4) + [True] * 4)[:4]]
+        offs = [float(v or 0) for v in (list(spec.get("offset_in") or [0] * 4) + [0] * 4)[:4]]
+        if turned and i < len(turned) and turned[i]:  # turned 90° left on the sheet: the piece's right is on top
+            sides = [sides[1], sides[2], sides[3], sides[0]]
+            offs = [offs[1], offs[2], offs[3], offs[0]]
+        try:
+            color = ImageColor.getrgb(spec.get("color") or "#7a7a7a")
+        except ValueError:
+            color = (122, 122, 122)
+        w = max(1, round(float(spec.get("width_mm", 0.25)) / 25.4 * dpi))
+        style = spec.get("style", "solid")
+        t, r, b, l = (round(v * dpi) for v in offs)
+        # the line's inside edge is at the distance from the piece
+        top_y, bot_y = y0 - t - w, y1 + b
+        left_x, right_x = x0 - l - w, x1 + r
+        ends_x = (left_x, right_x + w)
+        ends_y = (top_y, bot_y + w)
+        lines = []
+        if sides[0]:
+            lines.append(((ends_x[0], top_y + w // 2), (ends_x[1], top_y + w // 2)))
+        if sides[2]:
+            lines.append(((ends_x[0], bot_y + w // 2), (ends_x[1], bot_y + w // 2)))
+        if sides[3]:
+            lines.append(((left_x + w // 2, ends_y[0]), (left_x + w // 2, ends_y[1])))
+        if sides[1]:
+            lines.append(((right_x + w // 2, ends_y[0]), (right_x + w // 2, ends_y[1])))
+        for p, q in lines:
+            if style == "solid":
+                d.line([p, q], fill=color, width=w)
+            else:
+                dash = max(2 * w, int(dpi * 0.06)) if style == "dashed" else max(w, 2)
+                _dashed(d, p, q, color, w, dash)
+
+
 def _paste_piece(sheet: Image.Image, piece: Path, box: tuple[int, int, int, int]) -> None:
     x, y, x1, y1 = box
     cw, ch = x1 - x, y1 - y
@@ -554,11 +656,17 @@ def piece_boxes(product: dict, n: int) -> tuple[dict, list[list[float]]]:
     return lay, [[x, y, w, h] for x, y in cells]
 
 
-def compose_sheet(pieces: list[Path | None], product: dict, label: str = "", gap_logo: dict | None = None) -> Image.Image:
+def compose_sheet(pieces: list[Path | None], product: dict, label: str = "", gap_logo: dict | None = None,
+                  boxes_in: list | None = None) -> Image.Image:
     """Arrange finished pieces on one sheet (white background). `None` leaves a slot empty.
-    gap_logo: {"image": PIL image, "size": 0.8, "margins": bool} puts a logo between pieces."""
+    gap_logo: {"image": PIL image, "size": 0.8, "margins": bool} puts a logo between pieces.
+    boxes_in: where each piece goes ([x, y, w, h] inches) when they were placed by hand."""
     dpi = int(product["dpi"])
-    lay, boxes_in = piece_boxes(product, len(pieces))
+    lay, auto_boxes = piece_boxes(product, len(pieces))
+    if boxes_in and len(boxes_in) >= len(pieces):
+        boxes_in = [list(b) for b in boxes_in[:len(pieces)]]
+    else:
+        boxes_in = auto_boxes
     px = lambda v: inches_to_px(v, dpi)  # noqa: E731
     sw, sh = px(lay["sheet_in"][0]), px(lay["sheet_in"][1])
     cw, ch = px(lay["piece_in"][0]), px(lay["piece_in"][1])
@@ -576,13 +684,19 @@ def compose_sheet(pieces: list[Path | None], product: dict, label: str = "", gap
     boxes = [(x, y, x + cw, y + ch) for x, y in cells]
     cut = cut_style(product["sheet"])
     draw_cut_lines(sheet, boxes, cut, dpi)
+    if border_active(product.get("cut_border")):
+        pw_in, ph_in = (float(v) for v in product["size_in"])
+        turn = bool(lay.get("rotated")) and abs(pw_in - ph_in) > 1e-6
+        draw_border_lines(sheet, boxes, [product["cut_border"]] * len(boxes), dpi, [turn] * len(boxes))
     if label and product["sheet"].get("label"):
         _sheet_label(sheet, label, boxes, dpi, cut)
     return sheet
 
 
-def compose_mixed(items: list[tuple[Path | None, list[float]]], spec: dict, dpi: int, label: str = "") -> Image.Image:
-    """A sheet with pieces of different sizes. items: (finished piece, [x, y, w, h] inches)."""
+def compose_mixed(items: list[tuple[Path | None, list[float]]], spec: dict, dpi: int, label: str = "",
+                  borders: list | None = None) -> Image.Image:
+    """A sheet with pieces of different sizes. items: (finished piece, [x, y, w, h] inches).
+    borders: per piece, (its size's "cut_border" setting, turned on the sheet?)."""
     from .layout import mixed_sheet_in
 
     W, H = mixed_sheet_in(spec)
@@ -598,6 +712,8 @@ def compose_mixed(items: list[tuple[Path | None, list[float]]], spec: dict, dpi:
         return sheet
     cut = cut_style(spec)
     draw_cut_lines(sheet, boxes, cut, dpi)
+    if borders and any(border_active(b[0]) for b in borders):
+        draw_border_lines(sheet, boxes, [b[0] for b in borders], dpi, [b[1] for b in borders])
     if label and spec.get("label"):
         _sheet_label(sheet, label, boxes, dpi, cut)
     return sheet

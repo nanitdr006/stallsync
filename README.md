@@ -137,15 +137,16 @@ The dashboard has a menu on the left in three groups:
 
 | Group | Page | What it is for |
 |---|---|---|
-| **Studio** (during the event) | **Live photos** | Every photo as it arrives, totals at the top, and on the right the sheets being filled, exactly as they will print, with a tab per size. Click a piece on a sheet to take it off. Per photo: pieces (− 1 +), **Print**, size, **Edit** (colour, design, crop), ✕ reject. |
-| | **Print queue** | One card per printer (ready, printing, paused, problem; pause or resume each), the sheets filling now and recent sheets with a preview and **⬇ PDF**. Failed sheets: **Retry** or **Cancel**. |
+| **Studio** (during the event) | **Live photos** | Every photo as it arrives, totals at the top, and on the right the sheets being filled, exactly as they will print, with a tab per size. Drag a piece on a sheet to put it anywhere (a grid helps you line it up), or use the arrows; ✕ on a piece takes it off. Per photo: pieces (− 1 +), **Print**, size, **Edit** (colour, design, crop and turn), **✦** design studio, ✕ reject. |
+| | **Print queue** | One card per printer (ready, printing, paused, problem; pause or resume each), the sheets filling now and recent sheets with a preview and **⬇ PDF**. **⟳ Reprint** prints any sheet again. Failed sheets: **Retry** or **Cancel**. |
 | | **Sales** | Amount for this event, pieces, sheets, a chart of pieces per hour, and breakdowns per size, phone/camera and printer. **Download CSV** opens in Excel. |
 | **Set up** (before the event) | **Sizes & sheets** | Your magnet and print sizes, paper, price and design (see below). |
-| | **Designs** | Ready designs, your own designs and fonts. |
+| | **Designs** | Ready designs, your own designs and fonts, and your live photos to edit in the design studio. |
 | | **Printing** | Printers, when to print (full sheets, timer), paper, quality, paper type, tray, test sheet and fine-tuning, copies, mirror, logo between photos. |
 | | **Phones & cameras** | The **stall Wi-Fi** (name and password for the "join Wi-Fi" QR codes, set here only), QR codes for staff phones, connected devices, the Canon FTP details and **camera logins**, and the USB hot folder. |
 | | **Customers** | The customer QR page on your Wi-Fi and the link that works on mobile data, with the poster. |
-| **Manage** | **Events** | Start a new event (photos, sheets and sales start from zero) or open an earlier one to reprint. |
+| **Manage** | **Events** | Start a new event (photos, sheets and sales start from zero), open an earlier one to reprint, **✎ edit** an event's name and date, or **🗑 delete** an old one. |
+| | **Demo tour** | A short guided tour of every page (also the round **i** button at the top right). |
 | | **Settings** | Event details, default photo look, phone uploads, PIN, appearance (light, dark or automatic) and accent colour, sounds, **Updates**. |
 
 The dashboard looks and moves like a Mac app: a quiet light-grey sidebar, a toolbar that turns to frosted glass when you scroll, Mac-style buttons, switches and segmented controls, notifications that slide in at the top right, and windows that zoom open from the spot you clicked (close them with the red button at the top left, or **Esc**). Pick your **accent colour** (Dear Moments coral, blue, purple, pink, orange, green, teal or graphite) and **Light**, **Dark** or **Automatic** (follows Windows) under **Settings → Security & appearance**.
@@ -228,8 +229,17 @@ Every product is one magnet or print size, printed as the plain photo on a **whi
 
 Other settings: colour style (natural, indoor, outdoor, warm, vivid, black and white) with brightness, contrast and colour sliders. Press **Apply to photos not printed yet** after changing them.
 
-### Crop: zoom and move each photo
-On a photo press **Edit → ✂ Crop**. Drag the bright frame to choose what prints; zoom with **+ / −**, the slider, the mouse wheel or a pinch, and move the frame **left, right, up and down** with the arrow buttons or arrow keys. **Centre** puts it back in the middle, **Auto crop** keeps faces in the picture. **How it prints** shows the finished piece (with its white space and design) as you move.
+### Crop: zoom, turn and move the photo
+On a photo press **Edit → ✂ Crop**. The frame stays still and you move the **photo** under it: drag to move it, **pinch** or scroll to zoom in and out, and **turn two fingers** (or use the turn slider, ⟲ ⟳, the **[ ]** keys or Shift + scroll) to rotate it. **Straight** puts the turn back to 0°. The arrow buttons move it a little at a time, **Centre** puts it in the middle and **Auto crop** keeps faces in the picture. The photo always fills the frame, so no white corners print.
+
+### Place photos anywhere on the sheet
+On **Live photos**, drag any piece on the waiting sheet to where you want it. A grid appears while you drag, and the piece snaps to the grid, the paper's centre and edges and to the other pieces (hold **Alt** to move freely). The **← ↑ ↓ →** arrows under the sheet move the picked piece (or all of them when none is picked) by 0.1 in, or 0.5 in with Shift. **Reset** puts them back in the automatic layout. If two pieces touch, a warning shows before you print.
+
+### Border line to cut on
+On **Sizes & sheets → Border line to cut on**, tick *Print a border line round each piece*, choose the sides (top, bottom, left, right), the **distance from the edge** of each side in inches (0 = on the edge, more = out in the gap, a minus number = in on the photo), the **thickness** in mm, solid, dashed or dotted, and the colour. The preview shows it at once. Cut along the line after printing.
+
+### Edit a live photo with every tool
+Press **✦** on a photo (or **S**, or open **Designs → Your live photos**). The design studio opens with that photo: crop, zoom, turn and move it, change its colour and look, add words, stickers, shapes and a background, with undo. **✓ Done** saves it to the photo; **✓ Done & add to sheet** also puts it on the sheet in Live photos.
 
 ### Recent sheets
 On **Print queue → Recent sheets**, **🗑** deletes a printed or cancelled sheet from the list (its picture and PDF are removed to free space), and **Delete printed sheets** clears them all. Sales still count them.
@@ -262,6 +272,7 @@ On **Print queue → Recent sheets**, **🗑** deletes a printed or cancelled sh
 | Sales amount is 0 | Set the **Price** of each size on Sizes & sheets. |
 | Printer starts a while after **Print** | Dear Moments hands the sheet to Windows at once (the dashboard says "Sheet N sent … in 0.x s"). If the printer still waits, open the printer's **Printer properties → Advanced** and choose **Start printing immediately**, and turn off any "print after the last page is spooled" option. |
 | Mobile-data link says "no internet" | The laptop itself needs internet: connect a phone by USB cable and switch on USB tethering, then press **↻ Reconnect**. |
+| A sheet was not printed | It now waits on **Print queue → Recent sheets** marked *Problem*: switch the printer on and press **Retry**. A sleeping printer that Windows calls "offline" still gets the sheet, and a small hiccup is tried again by itself (3 times). |
 | Something else | Send `C:\DearMoments\stallsync.log`. |
 
 ## For developers
@@ -285,6 +296,8 @@ Code layout: `stallsync/layout.py` (sheet presets and auto arrange), `imaging.py
 `server.py` (API and WebSocket), `updater.py`, `main.py` (tray app), `web/` (dashboard and phone page).
 
 ## Version history
+
+- **3.8:** **printing is faster and never silently stops** (a sleeping "offline" printer still gets the sheet, small errors are tried again by itself, a stuck driver can't block later sheets, printer settings are kept ready, and a sheet that really failed waits for **Retry** instead of pausing your printer); crop with **zoom, pinch and turn** of the photo itself; **drag photos anywhere on the sheet** with a grid, and arrows on four sides; **⟳ Reprint** any recent sheet (not counted twice in sales); a **border line to cut on** round each piece, per side, with your own distance, thickness, style and colour; edit **live photos in the design studio** (crop, turn, colour, words, stickers) and send them back to Live photos; **edit or delete events**; a **demo tour** behind the **i** button.
 
 - **3.7:** a **drag-and-drop design editor** like a design app (move, resize and turn anything with snap guides, undo/redo, layers, templates, text styles, new shapes and love doodles, uploads, backgrounds); **ready-made sizes** (polaroid style, instant photo, visiting and business cards, passport photos, photo prints, strips, bookmarks and more); **white space per side** of each piece (polaroid style: more space below, words in the strip); photos on a part-full sheet can sit at the **top, middle or bottom**; **cutting lines for each piece** (corner marks, thin or dashed outline, margin marks); a **mixed sheet** that prints different sizes together; crop with **zoom and move left/right/up/down** and a live print preview; **delete recent sheets**; a **📂 Hot folder** button; step-by-step **Canon Wi-Fi with EOS Utility** guide (R100 and other cameras without FTP). Everything works offline.
 

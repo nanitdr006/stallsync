@@ -22,7 +22,7 @@ MIX = "_mix"  # the shared mixed sheet (see printqueue.py)
 def build_report(db, cfg) -> dict:
     products = cfg.get("products") or {}
     photos = {p["id"]: p for p in db.q("SELECT id, source, product, status, prints FROM photos")}
-    done = db.jobs(limit=1_000_000, status="done")
+    done = [j for j in db.jobs(limit=1_000_000, status="done") if not j.get("reprint_of")]  # reprints are not sold again
     per_product: dict[str, dict] = {}
     per_source: dict[str, dict] = {}
     per_printer: dict[str, int] = {}
@@ -71,7 +71,7 @@ def build_report(db, cfg) -> dict:
 def report_csv(db, cfg) -> str:
     """One row per photo; opens in Excel (UTF-8 with BOM)."""
     products = cfg.get("products") or {}
-    done = db.jobs(limit=1_000_000, status="done")
+    done = [j for j in db.jobs(limit=1_000_000, status="done") if not j.get("reprint_of")]  # reprints are not sold again
     pieces: dict[int, int] = {}
     for j in done:
         for pid in j["photo_ids"]:
@@ -105,13 +105,14 @@ def list_events(root: Path, current: Path) -> list[dict]:
         dbf = d / "stallsync.db"
         if not dbf.is_file():
             continue
-        info = {"folder": d.name, "name": d.name, "started": None, "photos": 0, "sheets": 0,
+        info = {"folder": d.name, "name": d.name, "date_text": "", "started": None, "photos": 0, "sheets": 0,
                 "current": d.resolve() == current}
         try:
             con = sqlite3.connect(f"file:{dbf.as_posix()}?mode=ro", uri=True, timeout=2)
             try:
                 meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
                 info["name"] = meta.get("event_name") or d.name
+                info["date_text"] = meta.get("event_date") or ""
                 info["started"] = float(meta["event_start"]) if meta.get("event_start") else None
                 info["photos"] = con.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
                 info["sheets"] = con.execute("SELECT COUNT(*) FROM jobs WHERE status='done'").fetchone()[0]
@@ -122,3 +123,15 @@ def list_events(root: Path, current: Path) -> list[dict]:
         events.append(info)
     events.sort(key=lambda e: e["started"] or 0, reverse=True)
     return events
+
+
+def set_event_meta(dbf: Path, values: dict) -> None:
+    """Write name / date of an event that is not open now (straight into its database)."""
+    con = sqlite3.connect(str(dbf), timeout=5)
+    try:
+        con.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        for k, v in values.items():
+            con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)", (k, v))
+        con.commit()
+    finally:
+        con.close()

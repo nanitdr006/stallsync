@@ -30,6 +30,10 @@ PRODUCT_BASE: dict = {
     "photo_area": [0, 0, 1, 1],
     # white space around the photo, inches: [top, right, bottom, left] (polaroid style: more below)
     "frame_in": [0, 0, 0, 0],
+    # a line round each piece to cut on: each side on/off and its distance from the piece edge
+    # (inches, + = out in the gap, - = in on the piece), [top, right, bottom, left] of the piece
+    "cut_border": {"enabled": False, "sides": [True, True, True, True], "offset_in": [0, 0, 0, 0],
+                   "width_mm": 0.25, "color": "#7a7a7a", "style": "solid"},
     "mix": False,  # True = printed on the shared mixed sheet together with other sizes
     "kind": "",  # what the size is for (magnet, instant photo, visiting card...), for the size library
     "text": {"enabled": False, "content": "{event} | {date}", "area": [0, 0.9, 1, 0.1],
@@ -134,6 +138,8 @@ DEFAULTS: dict = {
         "backend": "auto",  # auto | windows | cups | folder (folder = save sheets only, no printing)
         "printers": [""],  # one or more printers; "" = system default printer
         "check_status": True,  # ask Windows if the printer is ready before each sheet
+        "send_tries": 3,  # tries to hand a sheet to the driver before it counts as failed
+        "send_timeout_sec": 90,  # a driver that does not answer in this time fails the sheet
         "paper": "auto",  # auto = tell the printer the sheet size (A4, A3...), driver = use the driver's setting
         "copies": 1,  # pieces per photo in auto mode
         "batch_wait_sec": 15,  # wait this long to fill a sheet, then print what we have
@@ -298,6 +304,19 @@ def product_problems(p: dict) -> list[str]:
         problems.append("the white space round the photo cannot be negative")
     elif ft + fb + 2 * border >= ph - 0.1 or fl + fr + 2 * border >= pw - 0.1:
         problems.append("the white space round the photo leaves no room for the photo")
+    cb = p.get("cut_border") or {}
+    if cb.get("enabled"):
+        try:
+            offs = [float(v or 0) for v in (cb.get("offset_in") or [0, 0, 0, 0])]
+            width = float(cb.get("width_mm", 0.25))
+        except (TypeError, ValueError):
+            offs, width = [99], -1
+        if len(offs) != 4 or min(offs) < -0.5 or max(offs) > 1:
+            problems.append("border line distances must be between -0.5 and 1 inch (about -12 to 25 mm)")
+        if not 0.05 <= width <= 3:
+            problems.append("border line thickness must be between 0.05 and 3 mm")
+        if cb.get("style", "solid") not in ("solid", "dashed", "dotted"):
+            problems.append("border line style must be solid, dashed or dotted")
     if (p.get("sheet") or {}).get("align", "top") not in ("top", "middle", "bottom"):
         problems.append("sheet align must be top, middle or bottom")
     if p.get("crop", "center") not in CROP_MODES:

@@ -101,6 +101,11 @@ class Hub:
                 self.db.set_meta("event_name", name)
             elif self.db.meta("event_name"):
                 self.cfg.update({"event": {"name": self.db.meta("event_name")}})
+            if name:
+                self.db.set_meta("event_date", "")
+                self.cfg.update({"event": {"date_text": ""}})
+            elif self.db.meta("event_date") is not None:  # each event keeps its own printed date
+                self.cfg.update({"event": {"date_text": self.db.meta("event_date")}})
             self._start_event_services()
         log.info("switched to event %s", folder)
         self.bus.publish("event_switched", event=self.cfg.get("event"))

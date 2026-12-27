@@ -157,22 +157,39 @@ def test_phone_upload_approve_mode_and_api(hub):
         assert hub.cfg.product("magnet_2x3_4x6")["sheet"]["layout"] == before
 
 
-def test_printer_error_requeues_and_resume(hub, monkeypatch):
+def test_printer_hiccup_is_retried_by_itself(hub, monkeypatch):
     backend = hub.queue.backend()
     calls = {"n": 0}
 
     def broken(*a, **k):
         calls["n"] += 1
         if calls["n"] == 1:
+            raise RuntimeError("Spooler busy")
+
+    monkeypatch.setattr(backend, "print_image", broken)
+    hub.ingestor.submit_bytes(jpeg_bytes(), "test", "a.jpg")
+    # a one-off failure is tried again at once: the sheet prints, the printer never pauses
+    wait_for(lambda: hub.db.jobs() and hub.db.jobs()[0]["status"] == "done", timeout=20)
+    assert calls["n"] == 2 and not hub.queue.printers[""].paused
+
+
+def test_printer_error_marks_sheet_and_retry(hub, monkeypatch):
+    backend = hub.queue.backend()
+    hub.cfg.update({"print": {"send_tries": 1}})
+    state = {"broken": True}
+
+    def broken(*a, **k):
+        if state["broken"]:
             raise RuntimeError("Paper out")
 
     monkeypatch.setattr(backend, "print_image", broken)
     hub.ingestor.submit_bytes(jpeg_bytes(), "test", "a.jpg")
-    # the sheet is not lost: it waits in the queue and only the printer pauses
-    wait_for(lambda: hub.queue.printers[""].paused)
+    # with one printer the sheet shows as failed with Retry; the printer is not left paused,
+    # so the next sheets are not stuck behind a hidden "Resume"
+    wait_for(lambda: hub.db.jobs() and hub.db.jobs()[0]["status"] == "error")
     job = hub.db.jobs()[0]
-    assert job["status"] == "pending" and "Paper out" in job["error"]
-    time.sleep(0.6)
-    assert hub.db.job(job["id"])["status"] == "pending"
-    hub.queue.resume_printer("")
+    assert "Paper out" in job["error"] and not hub.queue.printers[""].paused
+    assert job["sheet_path"]  # the sheet picture is kept, so it can be downloaded or retried
+    state["broken"] = False
+    hub.queue.retry(job["id"])
     wait_for(lambda: hub.db.job(job["id"])["status"] == "done")
