@@ -39,6 +39,9 @@ class Hub:
         from .config import resource_dir
 
         designs.configure(cfg.path.resolve().parent, resource_dir())  # designs, fonts, pictures
+        from . import portrait
+
+        portrait.setup(cfg.path.resolve().parent)  # background blur model (built in, or the better one in models/)
         from .internet import InternetLink
 
         self.internet = InternetLink(self, cfg.path.resolve().parent / "tools")  # customers on mobile data

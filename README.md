@@ -159,7 +159,7 @@ Top bar: event name, **Auto print / Approve first**, the product **new photos** 
 - **Sheets wait for you:** a full sheet does **not** print by itself. Photos that do not fit start the next sheet, and every waiting sheet is shown with its own preview, **Print** and **Clear** buttons (on Live photos, with a tab per size, and on Print queue). Click a piece on a preview to take that photo off. To print full sheets automatically, switch on **Print full sheets by themselves** (under the sheets, or on Printing).
 - **Sheet timer on/off:** *on* also prints a part-full sheet after N seconds; *off* (the default) waits for you, so no paper is wasted at rush hour.
 - **Select many photos:** tick the ✓ on photos (or click photos once one is ticked, Shift-click for a range, **Select waiting** for all), then use the bar at the bottom: pieces, **Add to sheet**, **🎨 Colour**, print as another product, **Reject**.
-- **Colour:** **Edit** on a photo opens filters (Natural, Vivid, Warm, Cool, Indoor, Outdoor, Soft, B&W, Sepia), **Auto fix**, brightness, contrast, colour, warmth and sharpness, with a live preview of the finished magnet (hold *compare* to see the original). Apply it to one photo, the selected photos, or **🎨 Colour for all** photos not printed yet, and tick *Also use this look for new photos* to make it the default. **Save & add to sheet** does both in one click.
+- **Colour:** **Edit** on a photo opens filters (Natural, Vivid, Warm, Cool, Indoor, Outdoor, Soft, B&W, Sepia, **Tint** in any colour you pick), **Auto fix** (slide for how much), brightness, contrast, colour, warmth and sharpness, with a live preview of the finished magnet (hold *compare* to see the original). Apply it to one photo, the selected photos, or **🎨 Colour for all** photos not printed yet, and tick *Also use this look for new photos* to make it the default. **Save & add to sheet** does both in one click.
 - **Keyboard:** arrows move, **Space** select, **P** add to sheet, **1–9** pieces, **E** edit, **X** reject, **A** select all waiting, **F** print the sheets of the size shown, **Esc** clear, **?** shows the list.
 
 **Dashboard PIN:** if customers can join your Wi-Fi, set a PIN in Settings. Phones can still open the upload page (`/up`) without it.
@@ -241,6 +241,18 @@ On **Sizes & sheets → Border line to cut on**, tick *Print a border line round
 ### Edit a live photo with every tool
 Press **✦** on a photo (or **S**, or open **Designs → Your live photos**). The design studio opens with that photo: crop, zoom, turn and move it, change its colour and look, add words, stickers, shapes and a background, with undo. **✓ Done** saves it to the photo; **✓ Done & add to sheet** also puts it on the sheet in Live photos.
 
+### Make people look their best
+In **Edit** (and in the design studio) under **People**:
+- **Skin brighten** gently lifts faces and skin, without washing out the rest.
+- **Background blur** blurs what is behind the people, like a professional camera with a wide-open lens. An AI model on the laptop finds the people: no internet needed, and faces always stay sharp.
+  - The built-in model is small and good. For cleaner edges round hair and hats, open **Settings → Background blur → Download the better model** once at home on Wi-Fi (170 MB). After that it works offline too.
+  - Blur takes about half a second to a second per photo the first time; after that it is instant.
+- **Tint** (in the filters) turns the photo into one colour of your choice (gold, rose, blue…): pick a swatch or any colour.
+- **Auto fix** is now a slider: 100% is the full fix, 40–60% is often nicer.
+
+### Eye check: catch closed eyes before you print
+Press **👁** on a photo (or **Z**, or **👁 Check eyes** in Edit). The photo opens at full size and zooms straight to the first face; **Face 1, Face 2…** jump to each face (**F** steps through them). Scroll or pinch to zoom, drag to move, **0** whole photo, **1** real size, **← →** next photo. **Print** or **✕ Don't print** right there.
+
 ### Recent sheets
 On **Print queue → Recent sheets**, **🗑** deletes a printed or cancelled sheet from the list (its picture and PDF are removed to free space), and **Delete printed sheets** clears them all. Sales still count them.
 
@@ -297,6 +309,7 @@ You can also open the stall's link (…/remote) on any phone or laptop and type 
 | I don't want the small corner marks round each photo | **Sizes & sheets** → your size → **Cutting lines → None**. If the size prints on the **mixed sheet**, the marks are set in **Mixed sheet** (the link under Cutting lines takes you there). With a **border line** on, the marks are off by themselves. |
 | The photo is smaller than the box round it | That is the **White space round the photo** of the size: choose **None** there to make the photo fill the piece. |
 | Locations says the stall is not online | The stall laptop needs internet, and Dear Moments must be open there. If the stall restarted, its free link has a new address: ask for the new invite and paste it with ✎. |
+| Background blur also blurs part of a person | Download the better model in **Settings → Background blur** (once, at home on Wi-Fi), or lower the blur. |
 | Something else | Send `C:\DearMoments\stallsync.log`. |
 
 ## For developers
@@ -321,6 +334,7 @@ Code layout: `stallsync/layout.py` (sheet presets and auto arrange), `imaging.py
 
 ## Version history
 
+- **3.10:** **Background blur** (offline AI, faces always sharp; better model as a one-time download), **skin brighten**, **eye check** (full-size photo, jump to each face), **Auto fix** strength slider, **Tint** in any colour.
 - **3.9:** **Locations**: watch your other stalls live over the internet and print on their printers (switch on *control from far away* at the stall, send its invite, open it from your laptop); a slightly **bigger sheet preview** on Live photos; live updates over the internet link now always need the stall's access code.
 - **3.8.1:** every size has its **own tab** under the sheets in Live photos, also a size that prints on the mixed sheet (its tab says *mixed*), and sizes show in cm or mm when you work in them; the **border line replaces the corner marks** on a piece (tick *Also print the cutting marks* to have both); the Sizes & sheets preview shows the cutting marks as they print, and says where a mixed-sheet size's marks are set.
 - **3.8:** **printing is faster and never silently stops** (a sleeping "offline" printer still gets the sheet, small errors are tried again by itself, a stuck driver can't block later sheets, printer settings are kept ready, and a sheet that really failed waits for **Retry** instead of pausing your printer); crop with **zoom, pinch and turn** of the photo itself; **drag photos anywhere on the sheet** with a grid, and arrows on four sides; **⟳ Reprint** any recent sheet (not counted twice in sales); a **border line to cut on** round each piece, per side, with your own distance, thickness, style and colour; edit **live photos in the design studio** (crop, turn, colour, words, stickers) and send them back to Live photos; **edit or delete events**; a **demo tour** behind the **i** button.

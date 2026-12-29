@@ -1028,7 +1028,7 @@ def _fit_photo_for(design: dict, size: tuple[int, int], photo: Image.Image | Non
         turned = (before[0], before[1], rot) if rot and abs(rot / 90 - round(rot / 90)) > 1e-3 else None
         out = imaging.fit_photo(src, win, "center", edit.get("crop"), "#ffffff", turned)
         if edit.get("look"):
-            out = imaging.adjust(out, edit["look"])
+            out = imaging.adjust(out, edit["look"], ("studio", imaging.fingerprint_of(src), rot, tuple(edit.get("crop") or ()), round(win[0] / win[1], 3)))
         return out
     box = imaging.crop_box(src.width, src.height, win[0] / win[1], (0.5, 0.45))
     return src.crop(box).resize(win, Image.LANCZOS)

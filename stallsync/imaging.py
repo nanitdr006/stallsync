@@ -44,8 +44,10 @@ PRESETS = {
     "soft": (1.05, 0.9, 0.95, 0.9, 4),
     "bw": (1.03, 1.15, 0.0, 1.1, 0),
     "sepia": (1.04, 1.05, 0.0, 1.05, 0),
+    "tint": (1.03, 1.06, 0.0, 1.05, 0),  # one colour of your choice (the "tint" key)
 }
-ADJUST_KEYS = ("preset", "auto", "brightness", "contrast", "saturation", "sharpness", "warmth")
+ADJUST_KEYS = ("preset", "auto", "brightness", "contrast", "saturation", "sharpness", "warmth", "blur", "skin", "tint")
+DEFAULT_TINT = "#c9a45c"
 
 
 def clean_adjust(adj: dict | None) -> dict | None:
@@ -54,14 +56,28 @@ def clean_adjust(adj: dict | None) -> dict | None:
         return None
     lim = {"brightness": (0.3, 2.0), "contrast": (0.3, 2.0), "saturation": (0.0, 2.5),
            "sharpness": (0.0, 3.0), "warmth": (-60, 60)}
-    out = {"preset": adj.get("preset") if adj.get("preset") in PRESETS else "none", "auto": bool(adj.get("auto"))}
+    out = {"preset": adj.get("preset") if adj.get("preset") in PRESETS else "none", "auto": _num(adj.get("auto"), 0, 1)}
     for k, (lo, hi) in lim.items():
         try:
             v = float(adj.get(k, 0 if k == "warmth" else 1.0))
         except (TypeError, ValueError):
             v = 0 if k == "warmth" else 1.0
         out[k] = min(hi, max(lo, v))
+    out["blur"] = round(_num(adj.get("blur"), 0, 100))  # background blur (people stay sharp)
+    out["skin"] = round(_num(adj.get("skin"), 0, 100))  # skin brighten
+    tint = str(adj.get("tint") or "")
+    out["tint"] = tint.lower() if len(tint) == 7 and tint[0] == "#" and all(c in "0123456789abcdefABCDEF" for c in tint[1:]) else DEFAULT_TINT
     return out
+
+
+def _num(v, lo: float, hi: float) -> float:
+    """Auto fix was on/off before 3.10: True is full strength."""
+    if v is True:
+        return hi
+    try:
+        return min(hi, max(lo, float(v or 0)))
+    except (TypeError, ValueError):
+        return lo
 
 
 def inches_to_px(inches: float, dpi: int) -> int:
@@ -112,6 +128,21 @@ def _face_center(im: Image.Image) -> tuple[float, float] | None:
     sw, sh = small.size
     # put the faces slightly above centre (looks natural for portraits)
     return ((x0 + x1) / 2 / sw, ((y0 + y1) / 2) / sh + 0.08)
+
+
+def find_faces(src) -> list:
+    """Faces in the photo, biggest first, as [x, y, w, h] parts of the (turned upright) photo."""
+    if not HAVE_CV2:
+        return []
+    im = open_oriented(src, need_px=1600)
+    small = im.copy()
+    small.thumbnail((1280, 1280))
+    cascade = cv2.CascadeClassifier(_CASCADE_PATH)
+    gray = cv2.equalizeHist(np.asarray(small.convert("L")))
+    found = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=6, minSize=(28, 28))
+    sw, sh = small.size
+    faces = sorted(([float(x) / sw, float(y) / sh, float(w) / sw, float(h) / sh] for x, y, w, h in found), key=lambda f: -f[2] * f[3])
+    return [[round(v, 4) for v in f] for f in faces[:12]]
 
 
 def crop_box(img_w: int, img_h: int, ratio: float, center: tuple[float, float] = (0.5, 0.5)) -> tuple[int, int, int, int]:
@@ -197,11 +228,38 @@ def fit_photo(im: Image.Image, size: tuple[int, int], mode: str, manual: list | 
 # ---------------------------------------------------------------------------
 # colour
 # ---------------------------------------------------------------------------
-def adjust(im: Image.Image, adj: dict) -> Image.Image:
+def auto_fix(im: Image.Image) -> Image.Image:
+    """Full-strength auto fix: neutral colours (gray world, half way), full tonal range, a touch more colour."""
+    im = im.convert("RGB")
+    try:
+        from PIL import ImageStat
+
+        means = ImageStat.Stat(im).mean
+        gray = sum(means) / 3
+        gains = [1 + 0.5 * (gray / max(1.0, m) - 1) for m in means]
+        if max(abs(g - 1) for g in gains) > 0.01:
+            im = Image.merge("RGB", [ch.point(lambda v, g=g: min(255, int(v * g))) for ch, g in zip(im.split(), gains)])
+    except Exception:  # noqa: BLE001
+        pass
+    im = ImageOps.autocontrast(im, cutoff=0.7, preserve_tone=True)
+    return ImageEnhance.Color(im).enhance(1.1)
+
+
+def adjust(im: Image.Image, adj: dict, key=None) -> Image.Image:
+    """key: names the photo and its crop, so the people mask for background blur is found again."""
     preset = adj.get("preset", "none")
     b, c, s, sh, warm = PRESETS.get(preset, PRESETS["none"])
-    if adj.get("auto"):
-        im = ImageOps.autocontrast(im, cutoff=0.7, preserve_tone=True)
+    if adj.get("blur") or adj.get("skin"):
+        from . import portrait
+
+        if adj.get("blur"):
+            im = portrait.blur_background(im, adj["blur"], key)
+        if adj.get("skin"):
+            im = portrait.brighten_skin(im, adj["skin"])
+    auto = _num(adj.get("auto"), 0, 1)
+    if auto > 0.005:
+        fixed = auto_fix(im)
+        im = fixed if auto > 0.995 else Image.blend(im.convert("RGB"), fixed, auto)
     warm += float(adj.get("warmth", 0) or 0)
     b *= float(adj.get("brightness", 1.0))
     c *= float(adj.get("contrast", 1.0))
@@ -217,6 +275,9 @@ def adjust(im: Image.Image, adj: dict) -> Image.Image:
         im = ImageEnhance.Sharpness(im).enhance(sh)
     if preset == "sepia":
         im = ImageOps.colorize(im.convert("L"), black=(38, 22, 12), white=(255, 240, 214), mid=(162, 124, 88))
+    elif preset == "tint":
+        r0, g0, b0 = ImageColor.getrgb(adj.get("tint") or DEFAULT_TINT)
+        im = ImageOps.colorize(im.convert("L"), black=(int(r0 * .12), int(g0 * .12), int(b0 * .12)), white=(255, 252, 247), mid=(r0, g0, b0))
     warm = int(round(warm))
     if warm:
         r, g, bl = im.split()
@@ -292,6 +353,22 @@ def draw_text(canvas: Image.Image, text: str, area: list, size_pt: float, dpi: i
 # ---------------------------------------------------------------------------
 # main entry
 # ---------------------------------------------------------------------------
+def fingerprint_of(im: Image.Image) -> str:
+    from . import portrait
+
+    return portrait.fingerprint(im)
+
+
+def _mask_key(src, rotate, manual_crop, product: dict, photo: Image.Image) -> tuple:
+    """The same photo, turn and crop at any print size: the people mask is worked out only once."""
+    try:
+        mt = os.path.getmtime(src)
+    except OSError:
+        mt = 0
+    crop = tuple(round(float(v), 4) for v in manual_crop) if manual_crop else product.get("crop", "center")
+    return (str(src), mt, rotate, crop, round(photo.width / max(1, photo.height), 3))
+
+
 def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Path,
                   manual_crop: list | None = None, design: dict | None = None,
                   values: dict | None = None, rotate: float = 0) -> Image.Image:
@@ -319,7 +396,7 @@ def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Pa
             pw, ph = ph, pw
         x0, y0, x1, y1 = designs.photo_box_px(design, (pw, ph))
         photo = fit_photo(im, (x1 - x0, y1 - y0), product.get("crop", "center"), manual_crop, product.get("fit_background"), turned)
-        photo = adjust(photo, adj)
+        photo = adjust(photo, adj, _mask_key(src, rotate, manual_crop, product, photo))
         vals = {"event": event.get("name", ""), "date": event.get("date_text") or ""}
         vals.update(values or {})
         return designs.render(design, photo, (pw, ph), vals)
@@ -339,7 +416,7 @@ def process_photo(src: Path, product: dict, adj: dict, event: dict, base_dir: Pa
     size = (max(1, box[2] - box[0]), max(1, box[3] - box[1]))
 
     photo = fit_photo(im, size, product.get("crop", "center"), manual_crop, product.get("fit_background"), turned)
-    photo = adjust(photo, adj)
+    photo = adjust(photo, adj, _mask_key(src, rotate, manual_crop, product, photo))
     canvas.paste(photo, box[:2])
 
     if template_rel:

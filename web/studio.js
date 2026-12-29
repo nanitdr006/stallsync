@@ -835,8 +835,10 @@ function phPanel() {
     </div>
     <div class="ph-sec"><b>Colour</b>
       <div class="ph-looks">${Object.keys(LOOK_NAME).map((k) => `<button data-phlook="${k}" class="${L.preset === k ? "on" : ""}">${esc(LOOK_NAME[k])}</button>`).join("")}</div>
-      <label class="de-check"><input type="checkbox" data-ph="auto" ${L.auto ? "checked" : ""}> Auto fix dull or dark photos</label>
+      <label class="de-range"><span>Auto fix</span><input type="range" data-ph="auto" min="0" max="1" step="0.05" value="${L.auto === true ? 1 : +(L.auto || 0)}"><b>${Math.round((L.auto === true ? 1 : +(L.auto || 0)) * 100)}%</b></label>
       ${PH_SLIDERS.map(([k, t, mn, mx, st]) => `<label class="de-range"><span>${t}</span><input type="range" data-ph="${k}" min="${mn}" max="${mx}" step="${st}" value="${L[k] ?? NEUTRAL[k]}"><b>${(+(L[k] ?? NEUTRAL[k])).toFixed(k === "warmth" ? 0 : 2)}</b></label>`).join("")}
+      <label class="de-range"><span>Skin brighten</span><input type="range" data-ph="skin" min="0" max="100" step="1" value="${+(L.skin || 0)}"><b>${+(L.skin || 0)}</b></label>
+      <label class="de-range"><span>Background blur</span><input type="range" data-ph="blur" min="0" max="100" step="1" value="${+(L.blur || 0)}"><b>${+(L.blur || 0)}</b></label>
       <div class="ph-row"><button class="soft" data-phact="lookreset">Reset colour</button></div>
     </div>
     <p class="muted small">Words: <b>Text</b>. Stickers and shapes: <b>Elements</b>. Frame colour: <b>Background</b>. Click the photo to make its frame bigger, smaller or round.</p>`;
@@ -880,7 +882,8 @@ $("#deDrawer").addEventListener("input", (e) => {
   if (k === "z") { remember("ph-z"); ph.v.z = val; return phChanged(); }
   if (k === "rot") { const q = Math.round(ph.v.rot / 90); ph.v.rot = normDeg(q * 90 + val); remember("ph-rot"); DE.boxes = {}; fitStage(); return phChanged(); }
   remember("ph-look-" + k);
-  if (k === "auto") ph.look.auto = val; else { ph.look[k] = val; const out = e.target.nextElementSibling; if (out) out.textContent = val.toFixed(k === "warmth" ? 0 : 2); }
+  ph.look[k] = val; const out = e.target.nextElementSibling;
+  if (out) out.textContent = k === "auto" ? `${Math.round(val * 100)}%` : k === "skin" || k === "blur" ? String(val) : val.toFixed(k === "warmth" ? 0 : 2);
   phChanged(false, 220);
 });
 $("#deDrawer").addEventListener("click", (e) => {

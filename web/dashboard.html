@@ -585,6 +585,14 @@
           <button data-accent="teal" style="--c:#0fa3a3" title="Teal"></button><button data-accent="graphite" style="--c:#7c7c82" title="Graphite"></button></div></div>
         <div class="checks"><label><input type="checkbox" id="s_sound"> Sounds for new photos and problems</label></div>
       </div>
+      <div class="panel" id="aiPanel">
+        <h2><i class="ic c2"></i>Background blur</h2>
+        <p class="muted small">Background blur finds the people in each photo with a small AI model that works without internet. Faces always stay sharp.</p>
+        <div class="update-state" id="aiState"></div>
+        <div class="progress" id="aiProgress" hidden><i></i></div>
+        <div class="row-btns"><button class="primary" id="aiDownload">Download the better model</button><button class="soft" id="aiRemove" hidden>Use the built-in model</button></div>
+        <p class="muted small" id="aiHelp"></p>
+      </div>
       <div class="panel update-card" id="updatesCard">
         <h2><i class="ic c6"></i>Updates</h2>
         <div class="update-state" id="updState"></div>
@@ -616,10 +624,19 @@
     <div class="body editor-modal">
       <div class="ed-pane" id="edLook">
         <div class="ed-preview"><img id="lookImg" alt=""><div class="spinner" id="lookSpin" hidden></div>
-          <button class="ghost compare" id="compareBtn" title="Hold to see the photo without changes">Hold to compare</button></div>
+          <button class="ghost compare" id="compareBtn" title="Hold to see the photo without changes">Hold to compare</button>
+          <button class="ghost eyes-btn" id="edEyes" title="Eye check: the photo at full size, zoomed on each face (Z)">👁 Check eyes</button></div>
         <div class="ed-controls">
           <div class="filters" id="filters"></div>
-          <label class="switch-row"><span class="switch"><input type="checkbox" id="l_auto"><i></i></span><span><b>Auto fix</b> <span class="muted small">dull or dark photos</span></span></label>
+          <label class="field tint-row" id="tintRow" hidden><span>Tint colour</span><span class="tint-pick"><input type="color" id="l_tint" value="#c9a45c">
+            <span class="tint-sw" id="tintSwatches"></span></span></label>
+          <label class="slider" title="Fixes dull, dark or yellow photos. Slide for how much."><span>Auto fix</span><input type="range" id="l_auto" min="0" max="1" step="0.05"><b></b></label>
+          <div class="people-box">
+            <h4>People</h4>
+            <label class="slider" title="Lifts faces and skin gently"><span>Skin brighten</span><input type="range" id="l_skin" min="0" max="100" step="1"><b></b></label>
+            <label class="slider" title="Blurs what is behind the people, like a professional camera"><span>Background blur</span><input type="range" id="l_blur" min="0" max="100" step="1"><b></b></label>
+            <p class="muted small" id="aiNote"></p>
+          </div>
           <label class="slider"><span>Brightness</span><input type="range" id="l_brightness" min="0.5" max="1.6" step="0.02"><b></b></label>
           <label class="slider"><span>Contrast</span><input type="range" id="l_contrast" min="0.5" max="1.6" step="0.02"><b></b></label>
           <label class="slider"><span>Colour</span><input type="range" id="l_saturation" min="0" max="2" step="0.02"><b></b></label>
@@ -671,6 +688,27 @@
       <button class="ghost" id="edStudio" title="Open this photo in the design studio: words, stickers, frame and more">✦ Studio</button>
       <button class="soft" id="edSave">Save</button>
       <button class="primary" id="edPrint">Save &amp; add to sheet</button>
+    </footer>
+  </div>
+</div>
+
+<!-- eye check -->
+<div class="modal" id="eyeCheck">
+  <div class="dialog eye-dialog">
+    <header><h2 id="eyeTitle">Eye check</h2>
+      <div class="eye-faces" id="eyeFaces"></div>
+      <div class="grow"></div>
+      <span class="eye-zoom"><button class="soft icon-btn" data-eye="out" title="Zoom out (−)">−</button><b id="eyePct">100%</b><button class="soft icon-btn" data-eye="in" title="Zoom in (+)">+</button>
+        <button class="soft" data-eye="fit" title="Whole photo (0)">Fit</button><button class="soft" data-eye="real" title="Real size (1)">100%</button></span>
+      <button class="ghost" data-close>✕</button></header>
+    <div class="eye-stage" id="eyeStage"><img id="eyeImg" alt="" draggable="false"><div class="spinner" id="eyeSpin" hidden></div>
+      <button class="eye-nav prev" data-eye="prev" title="Previous photo (←)">‹</button><button class="eye-nav next" data-eye="next" title="Next photo (→)">›</button></div>
+    <footer>
+      <span class="muted small">Scroll or pinch to zoom, drag to move. Click a face to jump to it. ← → other photos.</span>
+      <div class="grow"></div>
+      <button class="danger" data-eye="reject" title="Do not print (X)">✕ Don't print</button>
+      <button class="soft" data-eye="edit" title="Colour and crop (E)">Edit</button>
+      <button class="primary" data-eye="print" title="Add to the sheet (P)">Print</button>
     </footer>
   </div>
 </div>
@@ -785,6 +823,7 @@
       <div><kbd>P</kbd><span>Add to sheet (selected photos, or the highlighted one)</span></div>
       <div><kbd>1</kbd>…<kbd>9</kbd><span>Number of pieces</span></div>
       <div><kbd>E</kbd><span>Edit colour / crop</span></div>
+      <div><kbd>Z</kbd><span>Eye check: the photo at full size, zoomed on faces</span></div>
       <div><kbd>S</kbd><span>Open the photo in the design studio</span></div>
       <div><kbd>X</kbd><span>Reject</span></div>
       <div><kbd>A</kbd><span>Select all waiting photos</span></div>

@@ -10,10 +10,10 @@ hidden = (
     collect_submodules("uvicorn")
     + collect_submodules("pyftpdlib")
     + collect_submodules("pystray")
-    + ["win32timezone", "PIL._tkinter_finder", "stallsync.tls", "stallsync.designs", "stallsync.poster", "stallsync.internet", "stallsync.pdfsheet"]
+    + ["win32timezone", "PIL._tkinter_finder", "stallsync.tls", "stallsync.designs", "stallsync.poster", "stallsync.internet", "stallsync.pdfsheet", "stallsync.portrait", "stallsync.remote"]
 )
 datas = [(str(ROOT / "web"), "web"), (str(ROOT / "templates"), "templates"),
-         (str(ROOT / "config.example.yaml"), ".")]
+         (str(ROOT / "config.example.yaml"), "."), (str(ROOT / "models"), "models")]
 datas += collect_data_files("cv2", subdir="data")
 try:
     datas += collect_data_files("pillow_heif")

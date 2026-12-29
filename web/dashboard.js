@@ -167,7 +167,7 @@ function productSelect(p) {
 
 /* ---------- photo grid ---------- */
 const STATUS_LABEL = { received: "Received", processing: "Making…", ready: "Waiting", queued: "On sheet", printed: "Printed", rejected: "Rejected", error: "Problem" };
-const LOOK_NAME = { none: "Natural", vivid: "Vivid", warm: "Warm", cool: "Cool", indoor: "Indoor", outdoor: "Outdoor", soft: "Soft", bw: "B&W", sepia: "Sepia" };
+const LOOK_NAME = { none: "Natural", vivid: "Vivid", warm: "Warm", cool: "Cool", indoor: "Indoor", outdoor: "Outdoor", soft: "Soft", bw: "B&W", sepia: "Sepia", tint: "Tint" };
 function cardHTML(p) {
   const busy = p.status === "received" || p.status === "processing" || !p.thumb_path;
   const copies = copiesOf(p.id);
@@ -183,7 +183,7 @@ function cardHTML(p) {
   return `
     <div class="img" data-act="view">${img}<span class="badge ${p.status}">${STATUS_LABEL[p.status] || p.status}</span>
       ${p.prints ? `<span class="prints">×${p.prints} printed</span>` : ""}${tags}
-      <button class="sel" data-act="sel" title="Select (Space)">✓</button></div>
+      <button class="sel" data-act="sel" title="Select (Space)">✓</button>${p.orig_path ? '<button class="eye" data-act="eyes" title="Eye check: zoom in on faces (Z)">👁</button>' : ""}</div>
     <div class="meta"><span class="src"><b>#${p.id}</b> ${esc(srcName(p.source).name)}</span><span title="${clock(p.created)}">${ago(p.created)}</span></div>
     ${p.error ? `<div class="err">${esc(p.error)}</div>` : ""}
     <div class="actions">
@@ -262,6 +262,7 @@ $("#grid").addEventListener("click", async (e) => {
     else if (act === "restore") await api(`/api/photos/${id}/restore`, { json: {} });
     else if (act === "edit") openEditor({ p });
     else if (act === "studio") openPhotoStudio(id);
+    else if (act === "eyes") { e.stopPropagation(); openEyeCheck(id); }
     else if (act === "view") {
       if (S.sel.size || e.ctrlKey || e.metaKey || e.shiftKey) toggleSel(id, e.shiftKey);  // while selecting, a click selects
       else if (p.processed_path) view(`/media/processed/${id}?v=${p._v || 0}`);
@@ -624,6 +625,7 @@ document.addEventListener("keydown", (e) => {
   }
   else if (k === "e" || k === "E") { if (S.sel.size > 1) openEditor({ ids: [...S.sel] }); else if (target != null) openEditor({ p: S.photos.get(target) }); }
   else if ((k === "s" || k === "S") && !e.ctrlKey && !e.metaKey && target != null) openPhotoStudio(target);
+  else if ((k === "z" || k === "Z") && target != null) openEyeCheck(target);
   else if (k === "x" || k === "X" || k === "Delete") {
     if (S.sel.size) bulk("reject"); else if (target != null) api(`/api/photos/${target}/reject`, { json: {} }).then(() => move(1)).catch((err) => toast(err.message));
   }
@@ -775,14 +777,18 @@ $("#jobs").addEventListener("click", async (e) => {
 });
 
 /* ---------- photo editor: colour + crop ---------- */
-const NEUTRAL = { preset: "none", auto: false, brightness: 1, contrast: 1, saturation: 1, sharpness: 1, warmth: 0 };
-const SLIDERS = ["brightness", "contrast", "saturation", "warmth", "sharpness"];
+const NEUTRAL = { preset: "none", auto: 0, brightness: 1, contrast: 1, saturation: 1, sharpness: 1, warmth: 0, blur: 0, skin: 0, tint: "#c9a45c" };
+const SLIDERS = ["auto", "brightness", "contrast", "saturation", "warmth", "sharpness", "skin", "blur"];
+const TINTS = ["#c9a45c", "#d4708f", "#6c8ebf", "#7a9e7e", "#9b7bc8", "#c77d4f"];
+const sliderText = (k, v) => k === "warmth" || k === "skin" || k === "blur" ? String(Math.round(v)) : `${Math.round(v * 100)}%`;
 const ED = { mode: "photo", p: null, ids: [], scope: null, look: { ...NEUTRAL }, tab: "look", copies: 1, cropDirty: false, crop: undefined, timer: 0 };
 function defaultLook() { return { ...NEUTRAL, ...(S.settings?.config?.adjust || {}) }; }
 function lookText(a) {
   a = { ...NEUTRAL, ...(a || {}) };
   const bits = [LOOK_NAME[a.preset] || a.preset];
-  if (a.auto) bits.push("Auto fix");
+  if (a.auto === true || a.auto >= 0.995) bits.push("Auto fix"); else if (a.auto > 0) bits.push(`Auto fix ${Math.round(a.auto * 100)}%`);
+  if (a.skin) bits.push(`Skin brighten ${a.skin}`);
+  if (a.blur) bits.push(`Background blur ${a.blur}`);
   const pct = (v) => `${v > 1 ? "+" : ""}${Math.round((v - 1) * 100)}%`;
   if (Math.abs(a.brightness - 1) > 0.005) bits.push("Brightness " + pct(a.brightness));
   if (Math.abs(a.contrast - 1) > 0.005) bits.push("Contrast " + pct(a.contrast));
@@ -818,13 +824,17 @@ function openEditor({ p = null, ids = [], scope = null, mode = null, tab = "look
   const ph = editorPhoto();
   ED.preview = ph;
   edTab(ED.mode === "default" ? "look" : tab);
-  $("#filters").innerHTML = Object.keys(LOOK_NAME).map((k) => `<button data-preset="${k}">${ph ? `<img loading="lazy" src="/api/photos/${ph.id}/look.jpg?size=170&adj=${encodeURIComponent(JSON.stringify({ ...NEUTRAL, preset: k }))}" alt="">` : "<img alt=''>"}${LOOK_NAME[k]}</button>`).join("");
+  $("#filters").innerHTML = Object.keys(LOOK_NAME).map((k) => `<button data-preset="${k}">${ph ? `<img loading="lazy" src="/api/photos/${ph.id}/look.jpg?size=170&adj=${encodeURIComponent(JSON.stringify({ ...NEUTRAL, preset: k, tint: ED.look.tint || NEUTRAL.tint }))}" alt="">` : "<img alt=''>"}${LOOK_NAME[k]}</button>`).join("");
   fillLook();
   $("#photoEditor").classList.add("open");
 }
 function fillLook() {
-  for (const k of SLIDERS) { const el = $("#l_" + k); el.value = ED.look[k]; $("b", el.parentElement).textContent = k === "warmth" ? String(ED.look[k]) : `${Math.round(ED.look[k] * 100)}%`; }
-  $("#l_auto").checked = !!ED.look.auto;
+  if (ED.look.auto === true) ED.look.auto = 1; else if (!ED.look.auto) ED.look.auto = 0;
+  for (const k of SLIDERS) { const el = $("#l_" + k); el.value = ED.look[k]; $("b", el.parentElement).textContent = sliderText(k, +ED.look[k]); }
+  $("#tintRow").hidden = ED.look.preset !== "tint";
+  $("#l_tint").value = ED.look.tint || NEUTRAL.tint;
+  $("#tintSwatches").innerHTML = TINTS.map((c) => `<button data-tint="${c}" style="--c:${c}" class="${c === ED.look.tint ? "on" : ""}" title="${c}"></button>`).join("");
+  aiNote();
   $$("#filters button").forEach((b) => b.classList.toggle("on", b.dataset.preset === ED.look.preset));
   lookPreview();
 }
@@ -849,15 +859,18 @@ function lookPreview(neutral = false) {
 }
 $("#photoEditor").addEventListener("input", (e) => {
   const id = e.target.id || "";
-  if (id.startsWith("l_") && id !== "l_auto") {
+  if (id === "l_tint") { ED.look.tint = e.target.value; ED.look.preset = "tint"; ED.lookDirty = true; $$("#filters button").forEach((b) => b.classList.toggle("on", b.dataset.preset === "tint")); lookPreview(); }
+  else if (id.startsWith("l_")) {
     const k = id.slice(2); ED.look[k] = +e.target.value; ED.lookDirty = true;
-    $("b", e.target.parentElement).textContent = k === "warmth" ? String(ED.look[k]) : `${Math.round(ED.look[k] * 100)}%`;
+    $("b", e.target.parentElement).textContent = sliderText(k, ED.look[k]);
     lookPreview();
-  } else if (id === "l_auto") { ED.look.auto = e.target.checked; ED.lookDirty = true; lookPreview(); }
+  }
   else if (id === "ed_name") { ED.name = e.target.value; ED.nameDirty = true; desPreview(); }
   else if (e.target.dataset.edText) { ED.texts[e.target.dataset.edText] = e.target.value; ED.designDirty = true; desPreview(); }
 });
 $("#filters").onclick = (e) => { const b = e.target.closest("[data-preset]"); if (b) { ED.look.preset = b.dataset.preset; ED.lookDirty = true; fillLook(); } };
+$("#tintSwatches").onclick = (e) => { const b = e.target.closest("[data-tint]"); if (b) { e.preventDefault(); ED.look.tint = b.dataset.tint; ED.look.preset = "tint"; ED.lookDirty = true; fillLook(); } };
+$("#edEyes").onclick = () => { const ph = ED.p || ED.preview; if (ph) openEyeCheck(ph.id); };
 $("#lookReset").onclick = () => { ED.look = { ...NEUTRAL }; ED.lookDirty = true; fillLook(); };
 $("#lookEvent").onclick = () => saveEditor(false, true);
 (() => {
@@ -1672,6 +1685,7 @@ async function saveSettings(changes, okMsg) {
   catch (err) { toast(err.message); return false; }
 }
 async function openSettings() {
+  loadAI().then(renderAI);
   S.settings = await api("/api/settings");
   const c = S.settings.config;
   const set = (id, v) => { const el = $("#" + id); if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? ""; };
@@ -2313,3 +2327,139 @@ if (FAR) {
   document.body.prepend(bar); document.body.classList.add("far");
   $("#lockBtn")?.setAttribute("hidden", "");
 }
+
+
+/* ---------- 3.10: background blur model + eye check ---------- */
+const AI = { info: null, timer: 0 };
+async function loadAI() { try { AI.info = await api("/api/ai"); } catch { AI.info = null; } return AI.info; }
+function aiNote() {
+  const n = $("#aiNote"); if (!n) return;
+  const set = () => {
+    const i = AI.info;
+    if (!i) { n.textContent = ""; return; }
+    if (!i.available) { n.textContent = "Background blur is not available on this laptop."; return; }
+    n.innerHTML = i.quality === "best" ? "Blur uses the better model." : 'Blur uses the built-in model. For cleaner edges round hair and hats, get the better one in <a data-goto="settings" data-anchor="aiPanel">Settings</a>.';
+  };
+  if (AI.info) set(); else loadAI().then(set);
+}
+function renderAI() {
+  const i = AI.info; if (!i || !$("#aiState")) return;
+  const d = i.download || {}, busy = d.state === "downloading";
+  $("#aiState").innerHTML = !i.available ? '<span class="dot bad"></span><span>Not available on this laptop</span>'
+    : i.quality === "best" ? '<span class="dot ok"></span><span>Using the <b>better model</b>: clean edges round hair and hats</span>'
+    : '<span class="dot warn"></span><span>Using the <b>built-in model</b>: good, faces always sharp</span>';
+  $("#aiProgress").hidden = !busy;
+  if (busy) $("#aiProgress i").style.width = `${Math.round(100 * (d.done || 0) / (d.total || 1))}%`;
+  $("#aiDownload").hidden = i.quality === "best";
+  $("#aiDownload").disabled = busy;
+  $("#aiDownload").textContent = busy ? `Downloading… ${Math.round((d.done || 0) / 1e6)} of ${Math.round((d.total || 0) / 1e6)} MB` : `Download the better model (${i.size_mb} MB)`;
+  $("#aiRemove").hidden = i.quality !== "best";
+  $("#aiHelp").innerHTML = d.state === "error" ? `<span class="problem">${esc(d.error)}</span>`
+    : i.quality === "best" ? "" : `Download once at home on Wi-Fi; after that it works without internet. Or copy <code>u2net_human_seg.onnx</code> into <code>${esc(i.folder)}</code>.`;
+  clearTimeout(AI.timer);
+  if (busy) AI.timer = setTimeout(() => loadAI().then(renderAI), 1000);
+}
+$("#aiDownload").onclick = async () => { try { AI.info = await api("/api/ai/download", { json: {} }); renderAI(); } catch (err) { toast(err.message); } };
+$("#aiRemove").onclick = async () => { if (!confirm("Go back to the built-in model? You can download the better one again later.")) return; try { AI.info = await api("/api/ai/remove", { json: {} }); renderAI(); } catch (err) { toast(err.message); } };
+
+const EY = { id: null, z: 1, fit: 1, x: 0, y: 0, w: 0, h: 0, faces: [], pts: new Map(), drag: null };
+function eyeIds() { const ids = typeof visibleIds === "function" ? visibleIds() : []; return ids.filter((id) => S.photos.get(id)?.orig_path); }
+async function openEyeCheck(id) {
+  const p = S.photos.get(id); if (!p?.orig_path) return;
+  EY.id = id; EY.faces = [];
+  $("#eyeTitle").textContent = `Eye check · #${id}`;
+  $("#eyeFaces").innerHTML = '<span class="muted small">Finding faces…</span>';
+  $("#eyeCheck").classList.add("open");
+  const img = $("#eyeImg"); $("#eyeSpin").hidden = false; img.style.opacity = "0";
+  const ids = eyeIds(); $(".eye-nav.prev", $("#eyeCheck")).disabled = ids.indexOf(id) <= 0; $(".eye-nav.next", $("#eyeCheck")).disabled = ids.indexOf(id) < 0 || ids.indexOf(id) >= ids.length - 1;
+  const loaded = new Promise((res) => { img.onload = res; img.onerror = res; });
+  img.src = `/api/photos/${id}/full.jpg?v=${p._v || 0}`;
+  const faces = api(`/api/photos/${id}/faces`).then((r) => r.faces || []).catch(() => []);
+  await loaded; if (EY.id !== id) return;
+  $("#eyeSpin").hidden = true; img.style.opacity = "1";
+  EY.w = img.naturalWidth || 1; EY.h = img.naturalHeight || 1; eyeFit();
+  EY.faces = await faces; if (EY.id !== id) return;
+  $("#eyeFaces").innerHTML = EY.faces.length
+    ? EY.faces.map((f, i) => `<button class="soft" data-face="${i}">Face ${i + 1}</button>`).join("")
+    : '<span class="muted small">No faces found: zoom in by hand.</span>';
+  if (EY.faces.length) eyeFace(0);
+}
+function eyeStage() { const r = $("#eyeStage").getBoundingClientRect(); return { W: r.width, H: r.height, r }; }
+function eyeApply(smooth = false) {
+  const img = $("#eyeImg");
+  img.style.transition = smooth ? "transform .35s cubic-bezier(.2,.8,.2,1)" : "none";
+  img.style.width = EY.w + "px"; img.style.height = EY.h + "px";
+  img.style.transform = `translate(${EY.x}px, ${EY.y}px) scale(${EY.z})`;
+  $("#eyePct").textContent = `${Math.round(EY.z * 100)}%`;
+}
+function eyeClamp() {
+  const { W, H } = eyeStage(), w = EY.w * EY.z, h = EY.h * EY.z;
+  EY.x = w <= W ? (W - w) / 2 : Math.min(0, Math.max(W - w, EY.x));
+  EY.y = h <= H ? (H - h) / 2 : Math.min(0, Math.max(H - h, EY.y));
+}
+function eyeFit() { const { W, H } = eyeStage(); EY.fit = Math.min(W / EY.w, H / EY.h); EY.z = EY.fit; eyeClamp(); eyeApply(); }
+function eyeZoomAt(z, cx, cy, smooth = false) {
+  z = Math.max(EY.fit, Math.min(4, z));
+  const ix = (cx - EY.x) / EY.z, iy = (cy - EY.y) / EY.z;
+  EY.z = z; EY.x = cx - ix * z; EY.y = cy - iy * z; eyeClamp(); eyeApply(smooth);
+}
+function eyeFace(i) {
+  const f = EY.faces[i]; if (!f) return;
+  const { W, H } = eyeStage();
+  const z = Math.max(EY.fit, Math.min(4, Math.min(W / (f[2] * EY.w * 1.9), H / (f[3] * EY.h * 1.9))));
+  EY.z = z; EY.x = W / 2 - (f[0] + f[2] / 2) * EY.w * z; EY.y = H / 2 - (f[1] + f[3] * 0.45) * EY.h * z;
+  eyeClamp(); eyeApply(true);
+  $$("#eyeFaces [data-face]").forEach((b) => b.classList.toggle("on", +b.dataset.face === i));
+}
+function eyeStep(d) { const ids = eyeIds(), i = ids.indexOf(EY.id); const n = ids[i + d]; if (n != null) { setFocus?.(n); openEyeCheck(n); } }
+$("#eyeFaces").onclick = (e) => { const b = e.target.closest("[data-face]"); if (b) eyeFace(+b.dataset.face); };
+$("#eyeCheck").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-eye]"); if (!b) return;
+  const a = b.dataset.eye, { W, H } = eyeStage();
+  try {
+    if (a === "in" || a === "out") eyeZoomAt(EY.z * (a === "in" ? 1.5 : 1 / 1.5), W / 2, H / 2, true);
+    else if (a === "fit") { eyeFit(); $("#eyeImg").style.transition = "transform .3s"; }
+    else if (a === "real") eyeZoomAt(1, W / 2, H / 2, true);
+    else if (a === "prev" || a === "next") eyeStep(a === "next" ? 1 : -1);
+    else if (a === "print") { await printPhoto(EY.id); eyeStep(1); }
+    else if (a === "reject") { await api(`/api/photos/${EY.id}/reject`, { json: {} }); toast(`Photo #${EY.id} will not print`, "info"); eyeStep(1); }
+    else if (a === "edit") { const p = S.photos.get(EY.id); $("#eyeCheck").classList.remove("open"); if (p && !$("#photoEditor").classList.contains("open")) openEditor({ p }); }
+  } catch (err) { toast(err.message); }
+});
+(() => {
+  const st = $("#eyeStage");
+  st.addEventListener("wheel", (e) => { e.preventDefault(); const r = st.getBoundingClientRect(); eyeZoomAt(EY.z * Math.exp(-e.deltaY * 0.0016), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+  st.addEventListener("dblclick", (e) => { const r = st.getBoundingClientRect(); eyeZoomAt(EY.z > EY.fit * 1.05 ? EY.fit : Math.max(1, EY.fit * 2.5), e.clientX - r.left, e.clientY - r.top, true); });
+  st.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button")) return;
+    st.setPointerCapture(e.pointerId); EY.pts.set(e.pointerId, [e.clientX, e.clientY]);
+    EY.drag = { x: EY.x, y: EY.y, px: e.clientX, py: e.clientY, z: EY.z, d: 0 };
+    if (EY.pts.size === 2) { const [a, b] = [...EY.pts.values()]; EY.drag.d = Math.hypot(a[0] - b[0], a[1] - b[1]); }
+    st.classList.add("grabbing");
+  });
+  st.addEventListener("pointermove", (e) => {
+    if (!EY.drag || !EY.pts.has(e.pointerId)) return;
+    EY.pts.set(e.pointerId, [e.clientX, e.clientY]);
+    const r = st.getBoundingClientRect();
+    if (EY.pts.size === 2 && EY.drag.d) {
+      const [a, b] = [...EY.pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      eyeZoomAt(EY.drag.z * d / EY.drag.d, (a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top);
+    } else if (EY.pts.size === 1) { EY.x = EY.drag.x + e.clientX - EY.drag.px; EY.y = EY.drag.y + e.clientY - EY.drag.py; eyeClamp(); eyeApply(); }
+  });
+  const up = (e) => { EY.pts.delete(e.pointerId); if (!EY.pts.size) { EY.drag = null; st.classList.remove("grabbing"); } else { const [p] = [...EY.pts.values()]; EY.drag = { x: EY.x, y: EY.y, px: p[0], py: p[1], z: EY.z, d: 0 }; } };
+  st.addEventListener("pointerup", up); st.addEventListener("pointercancel", up);
+  window.addEventListener("resize", () => { if ($("#eyeCheck").classList.contains("open")) eyeFit(); });
+})();
+document.addEventListener("keydown", (e) => {
+  if (!$("#eyeCheck").classList.contains("open") || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, select, textarea")) return;
+  const k = e.key, { W, H } = eyeStage(), click = (a) => $(`#eyeCheck [data-eye="${a}"]`).click();
+  if (k === "ArrowRight") eyeStep(1); else if (k === "ArrowLeft") eyeStep(-1);
+  else if (k === "+" || k === "=") eyeZoomAt(EY.z * 1.5, W / 2, H / 2, true);
+  else if (k === "-") eyeZoomAt(EY.z / 1.5, W / 2, H / 2, true);
+  else if (k === "0") click("fit"); else if (k === "1") click("real");
+  else if (k === "p" || k === "P") click("print"); else if (k === "x" || k === "X" || k === "Delete") click("reject");
+  else if (k === "e" || k === "E") click("edit");
+  else if (/^f$/i.test(k) && EY.faces.length) { const on = $("#eyeFaces .on"); eyeFace(((on ? +on.dataset.face : -1) + 1) % EY.faces.length); }
+  else return;
+  e.preventDefault(); e.stopPropagation();
+}, true);

@@ -60,7 +60,7 @@ PUBLIC_PREFIX = ("/static/", "/api/customer/")
 # control from far away: these check the stall's access code themselves
 REMOTE_PUBLIC = {"/remote", "/remote/enter", "/api/remote/summary", "/api/remote/ticket"}
 # never from far away: the stall's own link, code, updates and folders stay in the stall's hands
-REMOTE_LOCAL_ONLY = {"/api/remote", "/api/remote/new_code", "/api/update/install", "/api/internet", "/api/open_folder"}
+REMOTE_LOCAL_ONLY = {"/api/remote", "/api/remote/new_code", "/api/update/install", "/api/internet", "/api/open_folder", "/api/ai/download", "/api/ai/remove"}
 
 
 def remote_public(path: str) -> bool:
@@ -484,6 +484,53 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         hub.db.update_photo(pid, **fields)
         hub.ingestor.reprocess(pid, print_copies=int(body.get("print_copies", 0)))
         return {"ok": True}
+
+    # ---- eye check: the photo at full size, and where the faces are ---------------
+    @app.get("/api/photos/{pid}/full.jpg")
+    async def photo_full(pid: int):
+        p = need_photo(pid)
+        src = Path(p.get("orig_path") or "")
+        if not src.is_file():
+            raise HTTPException(409, "photo is still arriving")
+        if src.suffix.lower() in (".jpg", ".jpeg"):
+            return FileResponse(src, media_type="image/jpeg", headers=NO_CACHE)  # the browser turns it by its EXIF
+        out = hub.dirs["previews"] / f"full_{pid:05d}.jpg"
+        if not out.exists() or out.stat().st_mtime < src.stat().st_mtime:
+            def make():
+                im = imaging.open_oriented(src).convert("RGB")
+                im.save(out, "JPEG", quality=93)
+            await run_in_threadpool(make)
+        return FileResponse(out, media_type="image/jpeg", headers=NO_CACHE)
+
+    @app.get("/api/photos/{pid}/faces")
+    async def photo_faces(pid: int):
+        """Faces as parts of the photo ([x, y, w, h], 0..1), biggest first, to jump to each one."""
+        p = need_photo(pid)
+        src = Path(p.get("orig_path") or "")
+        if not src.is_file():
+            raise HTTPException(409, "photo is still arriving")
+        return {"faces": await run_in_threadpool(imaging.find_faces, src)}
+
+    # ---- background blur model ---------------------------------------------
+    @app.get("/api/ai")
+    async def ai_info():
+        from . import portrait
+
+        return portrait.info()
+
+    @app.post("/api/ai/download")
+    async def ai_download():
+        from . import portrait
+
+        portrait.start_download()
+        return portrait.info()
+
+    @app.post("/api/ai/remove")
+    async def ai_remove():
+        from . import portrait
+
+        portrait.remove_best()
+        return portrait.info()
 
     @app.get("/api/photos/{pid}/look.jpg")
     async def photo_look(pid: int, adj: str = "", size: int = 640, design: str | None = None, texts: str = "",
