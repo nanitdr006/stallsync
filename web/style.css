@@ -1218,3 +1218,47 @@ main[data-dir="down"] { --dx: 18px; } main[data-dir="up"] { --dx: -18px; }
 #sheetTabs button.mixtab small { color: var(--accent); }
 #p_cutnote { display: block; margin-top: 4px; line-height: 1.35; }
 #p_cutnote:empty { display: none; }
+/* ---- 3.9: a bigger sheet preview on Live photos ---- */
+.live-layout { grid-template-columns: minmax(0, 1fr) 400px; }
+.sheet-list { --sc-h: min(56vh, 470px); }
+@media (max-width: 1280px) { .live-layout { grid-template-columns: minmax(0, 1fr) 340px; } }
+@media (max-width: 1000px) { .live-layout { grid-template-columns: 1fr; } }
+@media (max-height: 820px) { .sheet-list { --sc-h: 42vh; } }
+/* ---- 3.9: Locations (other stalls over the internet) ---- */
+.loc-list { display: flex; flex-direction: column; gap: 14px; margin-bottom: 16px; }
+.loc-card { display: flex; flex-direction: column; gap: 12px; }
+.loc-card.online { border-color: color-mix(in srgb, var(--ok, #2fb35d) 45%, var(--border)); }
+.loc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.loc-head h3 { margin: 0 0 2px; font-size: 17px; }
+.loc-btns { display: flex; gap: 6px; align-items: center; }
+.loc-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--muted); }
+.loc-dot.on { background: #2fb35d; box-shadow: 0 0 0 3px rgba(47, 179, 93, .18); }
+.loc-dot.off { background: #e5484d; }
+.loc-dot.wait { background: #f5a524; animation: dm-pulse-dot 1.2s ease-in-out infinite; }
+@keyframes dm-pulse-dot { 50% { opacity: .35; } }
+.loc-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.loc-nums div { background: var(--field-bg, var(--bg)); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; }
+.loc-nums b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.loc-nums span { font-size: 12px; color: var(--muted); }
+.loc-printers { display: flex; gap: 6px; flex-wrap: wrap; }
+.loc-printers .chip { font-size: 12px; padding: 3px 10px; border-radius: 99px; background: var(--field-bg, var(--bg)); }
+.loc-printers .chip.ok { color: #1f8a46; } .loc-printers .chip.warn { color: #b7791f; } .loc-printers .chip.bad { color: #d23b40; }
+.loc-thumbs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+.loc-thumbs img { width: 84px; height: 84px; object-fit: cover; border-radius: 10px; flex: none; background: var(--field-bg, #eee); }
+.loc-form-btns { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.loc-empty { text-align: center; padding: 22px; }
+.this-stall { margin-top: 16px; }
+.rm-status { margin: 10px 0; font-size: 14px; }
+.rm-invite { display: flex; gap: 18px; align-items: flex-end; flex-wrap: wrap; background: var(--field-bg, var(--bg)); border-radius: 14px; padding: 12px 14px; }
+.rm-invite > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.rm-invite code { font-size: 13px; word-break: break-all; }
+.rm-code { font-size: 22px; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+.rm-btns { flex-direction: row !important; gap: 8px !important; }
+.far-bar { position: sticky; top: 0; z-index: 900; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 7px 12px; font-size: 13.5px;
+  background: linear-gradient(90deg, #2563eb, #7c3aed); color: #fff; }
+.far-bar .loc-dot.on { background: #8ff0b0; }
+@media (max-width: 700px) { .loc-nums { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.loc-card h3 { text-transform: none; letter-spacing: normal; color: var(--text); }
+.far-bar { position: fixed; top: auto; bottom: 14px; left: 50%; transform: translateX(-50%); border-radius: 99px; padding: 8px 16px;
+  box-shadow: 0 10px 30px rgba(37, 99, 235, .35); white-space: nowrap; max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 700px) { .far-bar { font-size: 12px; } }

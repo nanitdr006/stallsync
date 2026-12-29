@@ -35,6 +35,7 @@
     <a data-page="customers"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M15.5 4.6a3.2 3.2 0 0 1 0 6.2M17.5 14.3c1.6.7 2.7 2.3 3 4.7"/></svg>Customers<span class="navcount ok" id="navCust"></span></a>
     <div class="nav-label">Manage</div>
     <a data-page="events"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Events</a>
+    <a data-page="locations"><svg viewBox="0 0 24 24"><path d="M12 21s-6-5.4-6-10a6 6 0 0 1 12 0c0 4.6-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>Locations</a>
     <a id="navTour" class="nav-tour" title="A short guided tour of the app"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>Demo tour</a>
     <a data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings<span class="navcount new" id="navUpdate" hidden>NEW</span></a>
   </nav>
@@ -383,6 +384,39 @@
       <div class="field-row"><label class="field grow2"><span>Name</span><input id="newEventName" placeholder="Sharma wedding"></label><button class="primary" id="newEventBtn">Start event</button></div>
     </div>
     <div class="event-list" id="eventsList"></div>
+  </section>
+
+  <!-- ---------- Locations: other stalls, over the internet ---------- -->
+  <section class="page" id="page-locations">
+    <div class="page-head"><h1>Locations</h1></div>
+    <p class="lead">Watch your other stalls live and print on <b>their</b> printers from here, over the internet. Each stall runs Dear Moments on its own laptop; it needs internet (a phone hotspot is fine) while you watch.</p>
+    <div class="loc-list" id="locList"></div>
+    <div class="panel loc-add" id="locAddPanel">
+      <h2 id="locFormTitle">Add a stall</h2>
+      <p class="muted small">At that stall: <b>Manage → Locations → Allow control from far away</b>, then <b>Copy invite</b> and send it to you (WhatsApp is fine). Paste it here.</p>
+      <div class="field-row">
+        <label class="field"><span>Name</span><input id="locName" placeholder="Stall 2 · Wedding hall" maxlength="60"></label>
+        <label class="field grow2"><span>Invite (the stall's link with its code)</span><input id="locInvite" placeholder="https://….trycloudflare.com/remote#XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false"></label>
+        <label class="field"><span>Access code <i class="muted">(if not in the invite)</i></span><input id="locCode" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <div class="loc-form-btns"><button class="primary" id="locSave">Add stall</button><button class="ghost" id="locCancel" hidden>Cancel</button><span class="problem" id="locProblem"></span></div>
+    </div>
+    <div class="panel this-stall" id="remotePanel">
+      <h2>This laptop: control from far away</h2>
+      <p class="muted small">Switch this on at a stall your team runs, so you can watch it and print on its printer from your own laptop or phone. It uses this laptop's internet link (the same one customers use on mobile data). Only someone with the access code gets in.</p>
+      <label class="switch-row big"><span class="switch"><input type="checkbox" id="rmOn"><i></i></span><span>Allow watching and printing on this stall from another place</span></label>
+      <div id="rmBody" hidden>
+        <div class="field-row"><label class="field"><span>This stall's name <i class="muted">(what you see far away)</i></span><input id="rmName" maxlength="60" placeholder="Stall 2 · Wedding hall"></label></div>
+        <div class="rm-status" id="rmStatus"></div>
+        <div class="rm-invite" id="rmInvite" hidden>
+          <div><span class="muted small">Access code</span><b id="rmCode" class="rm-code"></b></div>
+          <div class="grow"><span class="muted small">Link</span><code id="rmLink"></code></div>
+          <div class="rm-btns"><button class="primary" id="rmCopy">Copy invite</button><button class="soft" id="rmNewCode" title="Make a new code: every far-away window is logged out">New code</button></div>
+        </div>
+        <p class="muted small" id="rmNote">The free link gets a new address each time it starts: send the new invite when it changes (the code stays the same). For an address that never changes, set up your own link on <a href="#" data-goto="customers">Customers</a>.</p>
+      </div>
+      <p class="muted small" id="rmFar" hidden>You are watching this stall from far away: these settings can only be changed at the stall itself.</p>
+    </div>
   </section>
 
   <!-- ---------- Customers ---------- -->

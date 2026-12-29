@@ -16,6 +16,8 @@ async function api(path, opts = {}) {
   if (o.json !== undefined) { o.method = o.method || "POST"; o.headers = { "Content-Type": "application/json" }; o.body = JSON.stringify(o.json); delete o.json; }
   const r = await fetch(path, o);
   if (r.status === 401) { location.href = "/login"; throw new Error("PIN needed"); }
+  // a far-away window whose access ended (new code, or switched off at the stall)
+  if (r.status === 404 && path === "/api/state" && document.querySelector('meta[name="remote-stall"]')) { location.href = "/remote"; throw new Error("Access code needed"); }
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
   if (!r.ok) throw new Error((data && data.detail) || r.statusText);
@@ -126,7 +128,7 @@ function go(page, anchor) {
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
   $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + page));
   if (location.hash !== "#" + page) history.replaceState(null, "", "#" + page);
-  const r = { products: openProducts, designs: openDesigns, sales: renderSalesPage, events: openEvents, devices: renderDevicesPage, customers: openCustomers, settings: openSettings, queue: renderQueuePage, print: openPrint, live: () => { $("#sheetList").dataset.key = ""; $("#sheetList")._want = ""; renderSheet(); } }[page];
+  const r = { products: openProducts, designs: openDesigns, sales: renderSalesPage, events: openEvents, locations: openLocations, devices: renderDevicesPage, customers: openCustomers, settings: openSettings, queue: renderQueuePage, print: openPrint, live: () => { $("#sheetList").dataset.key = ""; $("#sheetList")._want = ""; renderSheet(); } }[page];
   if (r) Promise.resolve(r()).then(() => {
     if (anchor) { const el = $("#" + anchor); el?.scrollIntoView({ behavior: "smooth", block: "center" }); el?.classList.add("flash"); setTimeout(() => el?.classList.remove("flash"), 1500); }
   }).catch((e) => toast(e.message));
@@ -2105,7 +2107,7 @@ function connect() {
     } catch (e) {}
   };
   ws.onclose = (ev) => {
-    if (ev.code === 4401) { location.href = "/login"; return; }
+    if (ev.code === 4401) { location.href = document.querySelector('meta[name="remote-stall"]') ? "/remote" : "/login"; return; }
     $("#connDot").className = "dot bad"; $("#connText").textContent = "Reconnecting…";
     setTimeout(connect, 1500);
   };
@@ -2201,3 +2203,113 @@ $("#mx_save").onclick = async () => {
     toast(chosen.size ? `Mixed sheet saved: ${chosen.size} size(s) print together` : "Mixed sheet off: every size has its own sheets", "info");
   } catch (err) { $("#mx_problem").textContent = err.message; }
 };
+
+
+/* ---------- Locations: other stalls over the internet, and this stall's control from far away ---------- */
+const FAR = document.querySelector('meta[name="remote-stall"]')?.content || "";
+const LOC = { list: [], status: {}, edit: null, timer: 0 };
+async function openLocations() {
+  $("#rmFar").hidden = !FAR;
+  $("#locAddPanel").hidden = !!FAR;
+  if (FAR) { $("#locList").innerHTML = ""; $("#rmOn").disabled = true; $("#rmBody").hidden = true; return; }
+  const [l, r] = await Promise.all([api("/api/locations"), api("/api/remote")]);
+  LOC.list = l.locations; renderRemote(r); renderLocations();
+  refreshLocations();
+  clearInterval(LOC.timer);
+  LOC.timer = setInterval(() => { if (S.page !== "locations") { clearInterval(LOC.timer); return; } refreshLocations(); api("/api/remote").then(renderRemote).catch(() => {}); }, 10000);
+}
+function renderLocations() {
+  if (!LOC.list.length) {
+    $("#locList").innerHTML = `<div class="panel loc-empty muted">No other stalls yet. Add one below with its invite.</div>`;
+    return;
+  }
+  $("#locList").innerHTML = LOC.list.map((l) => {
+    const s = LOC.status[l.id];
+    const state = !s ? `<span class="loc-dot wait"></span>Checking…` : s.ok ? `<span class="loc-dot on"></span>Online · ${esc(s.event || "")}` : `<span class="loc-dot off"></span>${esc(s.error || "Offline")}`;
+    const st = s?.ok ? s.stats || {} : {};
+    const printers = s?.ok ? (s.printers || []).map((p) => `<span class="chip ${p.paused ? "warn" : p.ok ? "ok" : "bad"}" title="${esc(p.text || "")}">${esc(p.label || p.name || "Printer")}${p.paused ? " · paused" : ""}</span>`).join("") : "";
+    const thumbs = s?.ok ? (s.recent || []).map((p) => `<img loading="lazy" src="/api/locations/${encodeURIComponent(l.id)}/thumb/${p.id}" alt="Photo #${p.id}" title="#${p.id} · ${esc(p.status)}${p.created ? " · " + ago(p.created) : ""}">`).join("") : "";
+    return `<div class="panel loc-card ${s?.ok ? "online" : ""}" data-loc="${esc(l.id)}">
+      <div class="loc-head"><div><h3>${esc(l.name)}</h3><div class="muted small loc-state">${state}</div></div>
+        <div class="loc-btns"><button class="primary" data-loc-act="open" ${s?.ok ? "" : "disabled"} title="Open this stall's dashboard: see its photos and print on its printer">Open stall ↗</button>
+        <button class="ghost" data-loc-act="edit" title="Change the name, link or code">✎</button><button class="ghost" data-loc-act="delete" title="Remove from this list">🗑</button></div></div>
+      ${s?.ok ? `<div class="loc-nums"><div><b>${st.received || 0}</b><span>photos</span></div><div><b>${st.waiting || 0}</b><span>waiting</span></div><div><b>${s.on_sheets || 0}</b><span>on sheets</span></div><div><b>${st.sheets || 0}</b><span>sheets printed</span></div></div>
+      <div class="loc-printers">${printers}${s.paused ? '<span class="chip warn">Queue paused</span>' : ""}</div>
+      <div class="loc-thumbs">${thumbs || '<span class="muted small">No photos yet</span>'}</div>` : ""}
+    </div>`;
+  }).join("");
+}
+async function refreshLocations() {
+  await Promise.all(LOC.list.map(async (l) => {
+    try { LOC.status[l.id] = await api(`/api/locations/${encodeURIComponent(l.id)}/status`); }
+    catch (e) { LOC.status[l.id] = { ok: false, error: e.message }; }
+  }));
+  if (S.page === "locations") renderLocations();
+}
+$("#locList").onclick = async (e) => {
+  const b = e.target.closest("[data-loc-act]"); if (!b) return;
+  const id = b.closest("[data-loc]").dataset.loc, l = LOC.list.find((x) => x.id === id);
+  if (b.dataset.locAct === "open") {
+    const win = window.open("about:blank", "_blank");  // opened now, so the browser does not block it
+    try {
+      const r = await api(`/api/locations/${encodeURIComponent(id)}/open`, { method: "POST" });
+      if (win) win.location = r.url; else location.href = r.url;
+    } catch (err) { win?.close(); toast(err.message, "error"); }
+  } else if (b.dataset.locAct === "edit") {
+    LOC.edit = id; $("#locName").value = l.name; $("#locInvite").value = l.url; $("#locCode").value = "";
+    $("#locCode").placeholder = "same code (type to change)"; $("#locFormTitle").textContent = `Change ${l.name}`;
+    $("#locSave").textContent = "Save"; $("#locCancel").hidden = false; $("#locAddPanel").scrollIntoView({ behavior: "smooth", block: "center" });
+  } else if (b.dataset.locAct === "delete") {
+    if (!confirm(`Remove ${l.name} from this list? The stall itself is not changed.`)) return;
+    LOC.list = (await api("/api/locations/delete", { json: { id } })).locations; renderLocations();
+  }
+};
+function resetLocForm() {
+  LOC.edit = null; ["locName", "locInvite", "locCode"].forEach((i) => ($("#" + i).value = ""));
+  $("#locCode").placeholder = "XXXX-XXXX-XXXX"; $("#locFormTitle").textContent = "Add a stall"; $("#locSave").textContent = "Add stall";
+  $("#locCancel").hidden = true; $("#locProblem").textContent = "";
+}
+$("#locCancel").onclick = resetLocForm;
+$("#locSave").onclick = async () => {
+  $("#locProblem").textContent = "";
+  try {
+    const body = { id: LOC.edit || "", name: $("#locName").value.trim(), invite: $("#locInvite").value.trim(), code: $("#locCode").value.trim() };
+    LOC.list = (await api("/api/locations", { json: body })).locations;
+    toast(LOC.edit ? "Stall saved" : "Stall added", "info"); resetLocForm(); renderLocations(); refreshLocations();
+  } catch (e) { $("#locProblem").textContent = e.message; }
+};
+// this stall
+const RM_STATE = { off: "Internet link off", downloading: "Getting the internet link ready (first time only)…", starting: "Connecting to the internet…", online: "Online: you can watch this stall from far away", error: "No internet" };
+function renderRemote(r) {
+  if (!r) return;
+  $("#rmOn").checked = r.enabled; $("#rmBody").hidden = !r.enabled;
+  if (document.activeElement !== $("#rmName")) $("#rmName").value = r.own_name || "";
+  const st = r.internet?.state || "off";
+  $("#rmStatus").innerHTML = `<span class="loc-dot ${st === "online" ? "on" : st === "error" ? "off" : "wait"}"></span>${esc(RM_STATE[st] || st)}${r.internet?.error ? ` · <span class="problem">${esc(r.internet.error)}</span>` : ""}${st === "downloading" ? ` (${Math.round((r.internet.progress || 0) * 100)}%)` : ""}`;
+  $("#rmInvite").hidden = !r.enabled || !r.code;
+  $("#rmCode").textContent = r.code || "";
+  $("#rmLink").textContent = r.link ? r.link + "/remote" : "waiting for the internet link…";
+  $("#rmCopy").disabled = !r.invite; $("#rmCopy").dataset.invite = r.invite || "";
+}
+$("#rmOn").onchange = async () => {
+  try { renderRemote(await api("/api/remote", { json: { enabled: $("#rmOn").checked } })); toast($("#rmOn").checked ? "Control from far away is on" : "Control from far away is off", "info"); }
+  catch (e) { toast(e.message, "error"); $("#rmOn").checked = !$("#rmOn").checked; }
+};
+$("#rmName").onchange = async () => { try { renderRemote(await api("/api/remote", { json: { name: $("#rmName").value.trim() } })); } catch (e) { toast(e.message, "error"); } };
+$("#rmNewCode").onclick = async () => {
+  if (!confirm("Make a new access code? Every far-away window is logged out, and you send the new invite again.")) return;
+  try { renderRemote(await api("/api/remote", { json: { new_code: true } })); toast("New code made", "info"); } catch (e) { toast(e.message, "error"); }
+};
+$("#rmCopy").onclick = async () => {
+  const text = `Dear Moments · ${$("#rmName").value.trim() || "stall"}: ${$("#rmCopy").dataset.invite}`;
+  try { await navigator.clipboard.writeText(text); toast("Invite copied: send it to the laptop that watches this stall", "info"); }
+  catch { prompt("Copy this invite:", text); }
+};
+// opened from far away: say which stall these buttons control
+if (FAR) {
+  const bar = document.createElement("div");
+  bar.className = "far-bar"; bar.id = "farBar";
+  bar.innerHTML = `<span class="loc-dot on"></span>You are controlling <b>${esc(FAR)}</b> from far away · Print uses that stall's printer`;
+  document.body.prepend(bar); document.body.classList.add("far");
+  $("#lockBtn")?.setAttribute("hidden", "");
+}

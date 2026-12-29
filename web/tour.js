@@ -31,6 +31,8 @@
       text: "A QR poster: customers send photos from their own gallery, on the stall Wi-Fi or on their mobile data." },
     { page: "events", sel: "#eventsList", fallback: "#page-events", title: "Events",
       text: "Start a new event for each function. Each keeps its own photos, sheets and sales. <b>✎ Edit</b> renames it, 🗑 deletes an old one." },
+    { page: "locations", sel: "#locList", fallback: "#page-locations", title: "Locations: your other stalls",
+      text: "Watch your team's stalls live over the internet and print on <b>their</b> printers. At a stall, switch on <b>control from far away</b> and send its invite here." },
     { page: "settings", sel: "#page-settings .panel", fallback: "#page-settings", title: "Settings",
       text: "Event details, the default photo look, phone uploads, the PIN and colours, and one-click updates." },
     { page: "live", sel: "#tourBtn", title: "That's it!",

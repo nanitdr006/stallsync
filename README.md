@@ -244,6 +244,27 @@ Press **✦** on a photo (or **S**, or open **Designs → Your live photos**). T
 ### Recent sheets
 On **Print queue → Recent sheets**, **🗑** deletes a printed or cancelled sheet from the list (its picture and PDF are removed to free space), and **Delete printed sheets** clears them all. Sales still count them.
 
+### Other stalls: watch and print from far away (Locations)
+When your team runs a second stall somewhere else, you can watch it live from your own laptop (or phone) and print on **that stall's printer**, over the internet.
+
+**At the team's stall (one time per event):**
+1. The stall laptop needs internet: a phone hotspot or USB tethering is fine. The stall itself keeps working without it.
+2. Open **Manage → Locations** and switch on **Allow watching and printing on this stall from another place**. Give the stall a name (for example *Stall 2 · Wedding hall*).
+3. When it says **Online**, press **Copy invite** and send it to yourself (WhatsApp is fine). The invite is the stall's link with its 12-letter **access code**.
+
+**On your laptop:**
+1. **Manage → Locations → Add a stall**: paste the invite and press **Add stall**.
+2. The stall's card shows if it is online, its photos, waiting photos, sheets printed, its printers and its newest photos (it refreshes every 10 seconds).
+3. **Open stall ↗** opens that stall's own dashboard in a new window. A blue note at the bottom says which stall you are controlling. Everything works as at the stall: **Print** puts photos on its sheets and **Print now** prints on its printer.
+
+You can also open the stall's link (…/remote) on any phone or laptop and type the code.
+
+**Good to know:**
+- Without the code, the link only shows the customer page. Wrong codes are slowed down and blocked after 8 tries.
+- **New code** at the stall logs every far-away window out at once. Switching it off closes it completely.
+- From far away you can't change the stall's PIN, its internet link, its code or install updates: that stays at the stall.
+- The free link gets a **new address each time it starts** (for example after a restart). The code stays the same: send the new invite and press ✎ on the stall's card to paste it. For an address that never changes, set up your own Cloudflare link on **Customers**.
+
 ## 11. Why it is fast
 
 - Nothing is polled: each photo is handled the moment it lands (folder events, FTP callback, upload).
@@ -275,6 +296,7 @@ On **Print queue → Recent sheets**, **🗑** deletes a printed or cancelled sh
 | A sheet was not printed | It now waits on **Print queue → Recent sheets** marked *Problem*: switch the printer on and press **Retry**. A sleeping printer that Windows calls "offline" still gets the sheet, and a small hiccup is tried again by itself (3 times). |
 | I don't want the small corner marks round each photo | **Sizes & sheets** → your size → **Cutting lines → None**. If the size prints on the **mixed sheet**, the marks are set in **Mixed sheet** (the link under Cutting lines takes you there). With a **border line** on, the marks are off by themselves. |
 | The photo is smaller than the box round it | That is the **White space round the photo** of the size: choose **None** there to make the photo fill the piece. |
+| Locations says the stall is not online | The stall laptop needs internet, and Dear Moments must be open there. If the stall restarted, its free link has a new address: ask for the new invite and paste it with ✎. |
 | Something else | Send `C:\DearMoments\stallsync.log`. |
 
 ## For developers
@@ -299,6 +321,7 @@ Code layout: `stallsync/layout.py` (sheet presets and auto arrange), `imaging.py
 
 ## Version history
 
+- **3.9:** **Locations**: watch your other stalls live over the internet and print on their printers (switch on *control from far away* at the stall, send its invite, open it from your laptop); a slightly **bigger sheet preview** on Live photos; live updates over the internet link now always need the stall's access code.
 - **3.8.1:** every size has its **own tab** under the sheets in Live photos, also a size that prints on the mixed sheet (its tab says *mixed*), and sizes show in cm or mm when you work in them; the **border line replaces the corner marks** on a piece (tick *Also print the cutting marks* to have both); the Sizes & sheets preview shows the cutting marks as they print, and says where a mixed-sheet size's marks are set.
 - **3.8:** **printing is faster and never silently stops** (a sleeping "offline" printer still gets the sheet, small errors are tried again by itself, a stuck driver can't block later sheets, printer settings are kept ready, and a sheet that really failed waits for **Retry** instead of pausing your printer); crop with **zoom, pinch and turn** of the photo itself; **drag photos anywhere on the sheet** with a grid, and arrows on four sides; **⟳ Reprint** any recent sheet (not counted twice in sales); a **border line to cut on** round each piece, per side, with your own distance, thickness, style and colour; edit **live photos in the design studio** (crop, turn, colour, words, stickers) and send them back to Live photos; **edit or delete events**; a **demo tour** behind the **i** button.
 

@@ -161,7 +161,8 @@ class InternetLink:
         """Start or stop to match the settings (at start-up and after settings change).
         A running link is only restarted when its own settings changed (a quick link would get a new address)."""
         s = self.settings()
-        on = bool(s.get("enabled")) and bool((self.cfg.get("customer") or {}).get("enabled", True))
+        on = (bool(s.get("enabled")) and bool((self.cfg.get("customer") or {}).get("enabled", True))) \
+            or bool((self.cfg.get("remote") or {}).get("enabled"))  # control from far away uses the same link
         sig = (on, s.get("mode") or "quick", str(s.get("token") or ""), int(s.get("port") or 8091), str(s.get("url") or ""))
         if not force and sig == getattr(self, "_applied", None) and (not on or self.state != "error"):
             return

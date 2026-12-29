@@ -62,7 +62,7 @@ def test_menu_is_grouped_and_every_page_is_clear():
     nav = re.search(r'<nav id="nav">(.*?)</nav>', html, re.S).group(1)
     assert re.findall(r'class="nav-label">([^<]+)<', nav) == ["Studio", "Set up", "Manage"]
     pages = re.findall(r'data-page="(\w+)"', nav)
-    assert pages == ["live", "queue", "sales", "products", "designs", "print", "devices", "customers", "events", "settings"]
+    assert pages == ["live", "queue", "sales", "products", "designs", "print", "devices", "customers", "events", "locations", "settings"]
     for p in pages:
         assert f'id="page-{p}"' in html, p
     # the stall Wi-Fi is set in one place only

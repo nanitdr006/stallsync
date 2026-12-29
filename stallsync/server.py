@@ -11,6 +11,8 @@ import logging
 import re
 import secrets
 import shutil
+import time
+from html import escape as html_escape
 from pathlib import Path
 
 import qrcode
@@ -55,6 +57,14 @@ COOKIE = "stallsync_auth"
 # reachable without the dashboard PIN (phones / customers)
 PUBLIC_EXACT = {"/up", "/c", "/api/upload", "/api/upload/config", "/login", "/favicon.ico", "/icon.png", "/api/ping"}
 PUBLIC_PREFIX = ("/static/", "/api/customer/")
+# control from far away: these check the stall's access code themselves
+REMOTE_PUBLIC = {"/remote", "/remote/enter", "/api/remote/summary", "/api/remote/ticket"}
+# never from far away: the stall's own link, code, updates and folders stay in the stall's hands
+REMOTE_LOCAL_ONLY = {"/api/remote", "/api/remote/new_code", "/api/update/install", "/api/internet", "/api/open_folder"}
+
+
+def remote_public(path: str) -> bool:
+    return path in REMOTE_PUBLIC or path.startswith("/api/remote/thumb/")
 
 LOGIN_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><link rel="icon" href="/icon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Dear Moments - PIN</title>
@@ -68,6 +78,23 @@ LOGIN_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><link
 <button class="primary big">Open dashboard</button>
 <p class="muted small">Sending photos from a phone? Open <a href="/up">/up</a> instead.</p>
 </form></body></html>"""
+
+
+REMOTE_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><link rel="icon" href="/icon.png">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>Dear Moments - {name}</title><link rel="stylesheet" href="/static/style.css"></head>
+<body class="login-page">
+<form method="post" action="/remote" class="login-card">
+<img src="/static/brand/logo.png" alt="Dear Moments" class="login-logo">
+<p><b>{name}</b><br><span class="muted small">Watch and control this stall from far away</span></p>
+<label class="field"><span>Access code</span>
+<input name="code" id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" class="pin-input" autofocus></label>
+<p class="problem">{error}</p>
+<button class="primary big">Open the stall</button>
+<p class="muted small">The code is on the stall's laptop: Manage → Locations.</p>
+</form>
+<script>if (location.hash.length > 8) { document.getElementById("code").value = decodeURIComponent(location.hash.slice(1)); history.replaceState(null, "", "/remote"); }</script>
+</body></html>"""
 
 
 def open_in_explorer(path: Path) -> bool:
@@ -134,6 +161,12 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         secret_file.write_text(secrets.token_hex(32))
     secret = secret_file.read_text().strip().encode()
 
+    from .remote import REMOTE_COOKIE, Gate, clean_code, show_code
+
+    gate = getattr(hub, "remote_gate", None)
+    if gate is None:
+        gate = hub.remote_gate = Gate(cfg, secret)
+
     def pin() -> str:
         return str(cfg.get("server.dashboard_pin") or "").strip()
 
@@ -150,7 +183,8 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
     @app.middleware("http")
     async def guard(request: Request, call_next):
         path = request.url.path
-        if path in PUBLIC_EXACT or path.startswith(PUBLIC_PREFIX) or authed(request.cookies):
+        if (path in PUBLIC_EXACT or path.startswith(PUBLIC_PREFIX) or remote_public(path)
+                or authed(request.cookies) or gate.ok(request.cookies)):
             resp = await call_next(request)
             if path.startswith("/static/"):
                 # versioned links are kept for good (instant loading); others are checked (cheap: 304)
@@ -198,8 +232,12 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
 
     # ---- pages ----------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
-    async def dashboard():
-        return page((web / "dashboard.html").read_text(encoding="utf-8"))
+    async def dashboard(request: Request):
+        html = (web / "dashboard.html").read_text(encoding="utf-8")
+        if public_only or (gate.ok(request.cookies) and pin() and not authed(request.cookies)):
+            # opened from far away: the page says which stall it controls
+            html = html.replace("<head>", f'<head><meta name="remote-stall" content="{html_escape(stall_name())}">', 1)
+        return page(html)
 
     @app.get("/up", response_class=HTMLResponse)
     async def upload_page():
@@ -211,8 +249,13 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
 
     # ---- state ----------------------------------------------------------
     def settings_payload() -> dict:
+        conf = cfg.snapshot()
+        conf.pop("remote", None)
+        conf.pop("locations", None)
+        if isinstance(conf.get("customer", {}).get("internet"), dict):
+            conf["customer"]["internet"].pop("token", None)
         return {
-            "config": cfg.snapshot(),
+            "config": conf,
             "crop_modes": list(CROP_MODES),
             "presets": list(PRESETS),
             "slots": imaging.sheet_slots(cfg.product()),
@@ -797,6 +840,9 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         full_was = bool(cfg.get("print.auto_print_full", False))
         if "event" in changes and "folder" in (changes["event"] or {}):
             raise HTTPException(400, "Use Events to change the event folder")
+        changes = {k: v for k, v in changes.items() if k not in ("remote", "locations")}
+        if public_only and isinstance(changes.get("server"), dict):  # from far away: the PIN stays as the stall set it
+            changes["server"] = {k: v for k, v in changes["server"].items() if k != "dashboard_pin"}
         try:
             await run_in_threadpool(cfg.update, changes)
         except ConfigError as e:
@@ -1528,10 +1574,189 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
         esc = lambda s: "".join("\\" + c if c in '\\;,:"' else c for c in s)  # noqa: E731
         return qr_png(f"WIFI:T:{'WPA' if pw else 'nopass'};S:{esc(ssid)};P:{esc(pw)};;")
 
+    # ---- control from far away: the stall side --------------------------------
+    def stall_name() -> str:
+        return str((cfg.get("remote") or {}).get("name") or cfg.get("event.name") or "Dear Moments stall")[:60]
+
+    def remote_who(request: Request) -> str:
+        return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
+
+    async def need_code(request: Request) -> None:
+        """The stall's access code in the X-Stall-Code header (asked by your laptop's Locations page)."""
+        who = remote_who(request)
+        if not gate.enabled():
+            raise HTTPException(404, "control from far away is off")
+        if gate.blocked(who):
+            raise HTTPException(429, "too many wrong codes")
+        if not gate.check_code(request.headers.get("x-stall-code", "")):
+            gate.failed(who)
+            await asyncio.sleep(1.0)
+            raise HTTPException(401, "wrong access code")
+
+    def remote_cookie(resp: Response) -> Response:
+        resp.set_cookie(REMOTE_COOKIE, gate.cookie_value(), max_age=60 * 60 * 24 * 14, httponly=True,
+                        samesite="lax", secure=public_only)
+        return resp
+
+    @app.get("/remote", response_class=HTMLResponse)
+    async def remote_page(request: Request):
+        if not gate.enabled():
+            raise HTTPException(404)
+        if gate.ok(request.cookies):
+            return RedirectResponse("/", status_code=303)
+        return page(REMOTE_HTML.replace("{name}", html_escape(stall_name())).replace("{error}", ""))
+
+    @app.post("/remote")
+    async def remote_login(request: Request, code: str = Form("")):
+        if not gate.enabled():
+            raise HTTPException(404)
+        who = remote_who(request)
+        if not gate.blocked(who) and gate.check_code(code):
+            return remote_cookie(RedirectResponse("/", status_code=303))
+        gate.failed(who)
+        await asyncio.sleep(1.0)  # slows down guessing
+        msg = "Too many wrong codes: wait 10 minutes" if gate.blocked(who) else "Wrong access code"
+        resp = page(REMOTE_HTML.replace("{name}", html_escape(stall_name())).replace("{error}", msg))
+        resp.status_code = 401
+        return resp
+
+    @app.post("/api/remote/ticket")
+    async def remote_ticket(request: Request):
+        await need_code(request)
+        return {"ticket": gate.ticket()}
+
+    @app.get("/remote/enter")
+    async def remote_enter(t: str = ""):
+        if not gate.use_ticket(t):
+            return RedirectResponse("/remote", status_code=303)
+        return remote_cookie(RedirectResponse("/", status_code=303))
+
+    @app.get("/api/remote/summary")
+    async def remote_summary(request: Request):
+        await need_code(request)
+        db = hub.db
+        q = hub.queue.state()
+        recent = [{"id": p["id"], "status": p["status"], "created": p.get("created")}
+                  for p in db.photos(limit=8) if p.get("thumb_path")]
+        return {"app": "dearmoments", "version": __version__, "name": stall_name(),
+                "event": cfg.get("event.name"), "time": time.time(), "stats": db.stats(),
+                "on_sheets": sum(b.get("pending", 0) for b in q.get("buckets", [])),
+                "jobs_waiting": q.get("jobs_waiting", 0), "paused": q.get("paused", False),
+                "printers": [{k: p.get(k) for k in ("name", "label", "ok", "paused", "text", "busy")} for p in q.get("printers", [])],
+                "backend": q.get("backend"), "recent": recent}
+
+    @app.get("/api/remote/thumb/{pid}")
+    async def remote_thumb(pid: int, request: Request):
+        await need_code(request)
+        p = hub.db.photo(pid)
+        if not p or not p.get("thumb_path") or not Path(p["thumb_path"]).exists():
+            raise HTTPException(404)
+        return FileResponse(p["thumb_path"], headers={"Cache-Control": "private, max-age=300"})
+
+    def remote_info() -> dict:
+        s = cfg.get("remote") or {}
+        base = hub.internet.url.rstrip("/") if hub.internet.state == "online" and hub.internet.url else ""
+        code = show_code(s.get("code") or "")
+        return {"enabled": bool(s.get("enabled")), "name": stall_name(), "own_name": s.get("name") or "",
+                "code": code, "link": base, "invite": f"{base}/remote#{code}" if base and code else "",
+                "internet": hub.internet.info()}
+
+    @app.get("/api/remote")
+    async def remote_get():
+        return remote_info()
+
+    @app.post("/api/remote")
+    async def remote_set(body: dict):
+        """Switch control from far away on or off for this stall, and name it."""
+        from .remote import new_code
+
+        cur = dict(cfg.get("remote") or {})
+        if "name" in body:
+            cur["name"] = str(body.get("name") or "").strip()[:60]
+        if "enabled" in body:
+            cur["enabled"] = bool(body["enabled"])
+        if cur.get("enabled") and len(clean_code(cur.get("code"))) < 8 or body.get("new_code"):
+            cur["code"] = new_code()  # a new code logs every far-away window out
+        await run_in_threadpool(cfg.update, {"remote": cur})
+        await run_in_threadpool(hub.internet.apply)
+        return remote_info()
+
+    # ---- control from far away: your laptop's list of stalls --------------------
+    from .remote import StallError, parse_invite, stall_summary, stall_thumb, stall_ticket
+
+    def locations() -> list[dict]:
+        return [dict(x) for x in (cfg.get("locations") or []) if isinstance(x, dict) and x.get("id")]
+
+    def location(lid: str) -> dict:
+        loc = next((x for x in locations() if x["id"] == lid), None)
+        if not loc:
+            raise HTTPException(404, "No such stall")
+        return loc
+
+    @app.get("/api/locations")
+    async def locations_list():
+        return {"locations": [{"id": x["id"], "name": x.get("name") or "", "url": x.get("url") or "",
+                               "has_code": bool(x.get("code"))} for x in locations()]}
+
+    @app.post("/api/locations")
+    async def locations_save(body: dict):
+        """Add a stall or change it: a name, and its invite (link#code) or the link and code apart."""
+        items = locations()
+        lid = str(body.get("id") or "")
+        old = next((x for x in items if x["id"] == lid), None) if lid else None
+        url, code = parse_invite(body.get("invite") or "")
+        if body.get("url"):
+            url = parse_invite(body["url"])[0] or url
+        if body.get("code"):
+            code = clean_code(body["code"])
+        url = url or (old or {}).get("url", "")
+        code = code or (old or {}).get("code", "")
+        if not url:
+            raise HTTPException(400, "Paste the stall's invite (its link with the code), or its link")
+        if len(code) < 8:
+            raise HTTPException(400, "Type the stall's access code (12 letters and numbers)")
+        name = str(body.get("name") or (old or {}).get("name") or "").strip()[:60] or f"Stall {len(items) + 1}"
+        entry = {"id": lid or secrets.token_hex(4), "name": name, "url": url, "code": code}
+        items = [entry if x["id"] == entry["id"] else x for x in items] if old else items + [entry]
+        await run_in_threadpool(cfg.update, {"locations": items})
+        return await locations_list()
+
+    @app.post("/api/locations/delete")
+    async def locations_delete(body: dict):
+        lid = str(body.get("id") or "")
+        await run_in_threadpool(cfg.update, {"locations": [x for x in locations() if x["id"] != lid]})
+        return await locations_list()
+
+    @app.get("/api/locations/{lid}/status")
+    async def location_status(lid: str):
+        loc = location(lid)
+        try:
+            return {"ok": True, **(await run_in_threadpool(stall_summary, loc["url"], loc["code"]))}
+        except StallError as e:
+            return {"ok": False, "error": str(e)}
+
+    @app.post("/api/locations/{lid}/open")
+    async def location_open(lid: str):
+        loc = location(lid)
+        try:
+            return {"url": await run_in_threadpool(stall_ticket, loc["url"], loc["code"])}
+        except StallError as e:
+            raise HTTPException(409, str(e))
+
+    @app.get("/api/locations/{lid}/thumb/{pid}")
+    async def location_thumb(lid: str, pid: int):
+        loc = location(lid)
+        try:
+            data, ctype = await run_in_threadpool(stall_thumb, loc["url"], loc["code"], pid)
+        except StallError as e:
+            raise HTTPException(404, str(e))
+        return Response(data, media_type=ctype or "image/jpeg", headers={"Cache-Control": "private, max-age=300"})
+
     # ---- live updates ----------------------------------------------------
     @app.websocket("/ws")
     async def ws(sock: WebSocket):
-        if not authed(sock.cookies):
+        # over the internet only a browser let in with the stall's access code gets live updates
+        if not (gate.ok(sock.cookies) if public_only else (authed(sock.cookies) or gate.ok(sock.cookies))):
             await sock.close(code=4401)
             return
         await sock.accept()
@@ -1559,10 +1784,17 @@ def create_app(hub, public_only: bool = False) -> FastAPI:
             """Outermost: the internet sees the customer page and nothing else."""
             path = request.url.path
             who = request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
-            if path in ("/", "/index.html"):
-                return RedirectResponse("/c", status_code=302)
+            if gate.ok(request.cookies):  # let in with the stall's access code: the whole dashboard
+                if path in REMOTE_LOCAL_ONLY or path.startswith("/api/locations"):
+                    return JSONResponse({"detail": "Only at the stall itself"}, status_code=403)
+                resp = await call_next(request)
+                resp.headers["X-Robots-Tag"] = "noindex"
+                return resp
+            if path in ("/", "/index.html"):  # customers come with /c; the dashboard asks for the stall's code
+                return RedirectResponse("/remote" if gate.enabled() else "/c", status_code=302)
             ok = (path in ("/c", "/favicon.ico", "/icon.png") or path.startswith("/api/customer/")
-                  or path.startswith("/static/brand/"))
+                  or path.startswith("/static/brand/") or path.startswith("/static/") and gate.enabled()
+                  or remote_public(path))
             if not ok:
                 return JSONResponse({"detail": "Not found"}, status_code=404)
             if not any_req.allow(who) or (path in limits and not limits[path].allow(who)):

@@ -161,6 +161,10 @@ DEFAULTS: dict = {
             "products": [],  # sizes that get it ([] = every size)
         },
     },
+    # this stall can be watched and controlled from another place over its internet link
+    "remote": {"enabled": False, "code": "", "name": ""},
+    # other stalls you watch from this laptop: [{"id", "name", "url", "code"}]
+    "locations": [],
     # QR page for customers: they pick photos from their gallery, a size, a design and their name
     "customer": {
         "enabled": True,
